@@ -266,7 +266,7 @@ const App = (() => {
           <li>Натисни <b>Create API key</b> и копирай ключа.</li>
           <li>Постави го тук. Не е нужна карта — безплатният план стига за книги.</li>
         </ol>
-        <label class="field">API ключ <input id="sKey" type="password" value="${esc(s.key)}" placeholder="AIza…" autocomplete="off"></label>
+        <label class="field">API ключ <input id="sKey" type="password" value="${esc(s.key)}" placeholder="AQ.… или AIza…" autocomplete="off"></label>
         <p class="muted small">Ключът се пази само в този браузър и се праща единствено към Google.</p>
         <button class="btn primary" id="sTest">Запази и провери</button> <span id="sTestMsg" class="small"></span>
       </div>
