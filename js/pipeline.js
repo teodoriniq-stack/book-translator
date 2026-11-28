@@ -8,23 +8,44 @@ const Pipeline = (() => {
   async function call(opts, forceModel) {
     const s = Settings.get();
     if (!s.key) throw new Error('Липсва Gemini ключ (Настройки).');
-    const models = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
-    let last;
-    for (let m of models) {
+    const queue = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+    const tried = [];
+    let last, backups = false;
+    while (queue.length) {
+      let m = queue.shift();
+      // наскоро претоварен модел -> първо другите, него накрая
+      if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (tried.includes(m)) break;
         if (Gemini.isExhausted(m)) { last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
-        try { return await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay }); }
+        try {
+          const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });
+          // проработил резервен модел -> продължаваме с него, докато и той не откаже
+          if (!forceModel && m !== Settings.get().model && !/lite/.test(m)) { Settings.set({ model: m }); console.info('Минавам на модел', m); }
+          return res;
+        }
         catch (e) {
           if (e instanceof Gemini.ModelGoneError) {
+            tried.push(m);
             const n = await replaceModel(m, e.suggested);
-            if (n && n !== m) { m = n; continue; }
+            if (n && !tried.includes(n)) { m = n; continue; }
+            break;
           }
-          if (e instanceof Gemini.QuotaError && e.daily) { last = e; break; }
+          if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { last = e; break; }
           throw e;
         }
       }
+      if (!tried.includes(m)) tried.push(m);
+      // основните са претоварени/изчерпани -> пробваме и други налични модели
+      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried))); }
     }
     throw last || new Error('Няма избран модел.');
+  }
+
+  let modelList = null;
+  async function backupModels(key, exclude) {
+    try { if (!modelList) modelList = await Gemini.listModels(key); } catch { return []; }
+    return Gemini.pickDefaults(modelList).ranked.filter((id) => !exclude.includes(id)).slice(0, 3);
   }
 
   // Google е спрял стар модел -> минаваме сами на новия и го запомняме.
@@ -54,7 +75,7 @@ const Pipeline = (() => {
       const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768 });
       if (!r.blocked) a = Gemini.parseJSON(r.text);
     } catch (e) {
-      if (e instanceof Gemini.QuotaError) throw e;
+      if (e instanceof Gemini.QuotaError || e instanceof Gemini.OverloadedError) throw e;
       console.warn('Анализът не успя', e);
     }
     a.characters = (a.characters || []).filter((c) => c && c.name);
@@ -212,6 +233,37 @@ const Pipeline = (() => {
     return { total, done, pct: total ? Math.round((done / total) * 100) : 0, flagged: p.blocks.filter((b) => b.st === 'flag').length };
   }
 
+  // Преди превод: питаме няколко модела наведнъж и взимаме най-бързо отговорилия.
+  let probedAt = 0;
+  async function chooseModel(p) {
+    if (Date.now() - probedAt < 20 * 60 * 1000) return;
+    const s = Settings.get();
+    let list;
+    try { list = await Gemini.listModels(s.key); } catch { return; }
+    const ranked = Gemini.pickDefaults(list).ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
+    const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));
+    emit(p, 'Избирам свободен модел на Gemini…');
+    const order = [];
+    await Promise.all(cands.map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
+    probedAt = Date.now();
+    if (!order.length) return;
+    const main = s.modelManual && order.includes(s.model) ? s.model : order[0];
+    Settings.set({ model: main, fallbackModel: order.find((m) => m !== main) || s.fallbackModel });
+    console.info('Избран модел:', main, '— отговорили:', order);
+  }
+
+  // Gemini понякога е претоварен за минути -> чакаме и опитваме пак, вместо да спираме.
+  async function patient(p, ctl, fn) {
+    for (let i = 0; ; i++) {
+      try { return await fn(); }
+      catch (e) {
+        if (!(e instanceof Gemini.OverloadedError) || i >= 20 || ctl.stop) throw e;
+        emit(p, 'Gemini е претоварен в момента — изчаквам минута и опитвам пак…');
+        for (let t = 0; t < 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  }
+
   async function run(id) {
     if (running.has(id)) return;
     const ctl = { stop: false, p: null };
@@ -226,9 +278,10 @@ const Pipeline = (() => {
     try {
       p.status = 'running'; p.error = null;
       await DB.putProject(p); emit(p);
+      await chooseModel(p);
       if (!p.analysis) {
         emit(p, 'Анализирам книгата: герои, родове, имена, термини…');
-        await analyze(p);
+        await patient(p, ctl, () => analyze(p));
         emit(p);
       } else if (p.series) {
         await Series.pull(); // последните промени от приятелката
@@ -238,7 +291,7 @@ const Pipeline = (() => {
       for (const ch of chunks) {
         if (ctl.stop) break;
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
-        await translateList(p, ch);
+        await patient(p, ctl, () => translateList(p, ch.filter((b) => b.st === 'new')));
         await DB.putProject(p);
         emit(p);
       }
@@ -247,7 +300,8 @@ const Pipeline = (() => {
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);
-      if (e instanceof Gemini.QuotaError && e.daily) { p.status = 'paused'; p.error = 'Безплатният дневен лимит на Gemini е изчерпан. Прогресът е запазен — натисни „Продължи“ утре (или избери друг модел в Настройки).'; }
+      if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }
+      else if (e instanceof Gemini.QuotaError && e.daily) { p.status = 'paused'; p.error = 'Безплатният дневен лимит на Gemini е изчерпан. Прогресът е запазен — натисни „Продължи“ утре (или избери друг модел в Настройки).'; }
       else { p.status = 'paused'; p.error = e.message || String(e); }
     } finally {
       running.delete(id);

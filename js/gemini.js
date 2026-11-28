@@ -8,9 +8,12 @@ const Gemini = (() => {
   class QuotaError extends Error { constructor(msg, daily, retryMs) { super(msg); this.daily = daily; this.retryMs = retryMs; } }
   class BlockedError extends Error {}
   class TooLongError extends Error {}
+  class OverloadedError extends Error {}
   class ModelGoneError extends Error { constructor(msg, suggested) { super(msg); this.suggested = suggested; } }
 
   const exhausted = new Map(); // модел -> кога е изчерпан дневният лимит
+  const sick = new Map(); // модел -> кога е бил претоварен/не е отговорил
+  const isSick = (m) => { const t = sick.get(m); return t && Date.now() - t < 20 * 60 * 1000; };
   const isExhausted = (m) => { const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
 
   let lastCall = 0;
@@ -39,7 +42,7 @@ const Gemini = (() => {
     const sort = (arr) => arr.sort((a, b) => ver(b.id) - ver(a.id) || stable(b.id) - stable(a.id));
     const flash = sort(models.filter((m) => /flash/.test(m.id) && !/lite/.test(m.id)));
     const lite = sort(models.filter((m) => /flash-lite/.test(m.id)));
-    return { model: flash[0] && flash[0].id, fallback: (lite[0] || flash[1] || {}).id };
+    return { model: flash[0] && flash[0].id, fallback: (flash[1] || lite[0] || {}).id, ranked: [...flash, ...lite].map((m) => m.id) };
   }
 
   function thinkingFor(model) {
@@ -49,7 +52,7 @@ const Gemini = (() => {
   }
 
   // Едно извикване. Връща {text, finish, blocked}.
-  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6 }) {
+  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 180 }) {
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       safetySettings: SAFETY,
@@ -66,11 +69,17 @@ const Gemini = (() => {
       await throttle(delay);
       let r, j;
       try {
-        r = await fetch(`${BASE}/models/${model}:generateContent`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body),
-        });
-        j = await r.json().catch(() => ({}));
+        // ако моделът „заспи“ и не отговаря, не чакаме безкрайно
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutSec * 1000);
+        try {
+          r = await fetch(`${BASE}/models/${model}:generateContent`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal,
+          });
+          j = await r.json().catch(() => ({}));
+        } finally { clearTimeout(timer); }
       } catch (e) {
+        if (e.name === 'AbortError') { sick.set(model, Date.now()); throw new OverloadedError(`Моделът ${model} не отговори навреме.`); }
         if (++tries > 5) throw new Error('Няма връзка с интернет или Gemini не отговаря.');
         await sleep(5000 * tries); continue;
       }
@@ -92,6 +101,11 @@ const Gemini = (() => {
         if (++tries > 8) throw new QuotaError('Gemini постоянно отказва заради лимит на заявките.', false);
         await sleep(ms); continue;
       }
+      if (r.status === 503 || /high demand|overloaded/i.test(msg)) {
+        if (++tries <= 2) { await sleep(6000 * tries); continue; }
+        sick.set(model, Date.now());
+        throw new OverloadedError(`Моделът ${model} е претоварен в момента.`);
+      }
       if (r.status >= 500 && ++tries <= 6) { await sleep(8000 * tries); continue; }
       if ([400, 403, 404].includes(r.status) && /no longer available|not found|not supported|deprecated|retired|discontinued/i.test(msg) && !/API key/i.test(msg)) {
         const sug = (msg.match(/models\/[\w.-]*\w/g) || []).map((x) => x.slice(7)).filter((x) => x !== model);
@@ -100,6 +114,19 @@ const Gemini = (() => {
       if (r.status === 400 && /API key/i.test(msg)) throw new Error('Gemini ключът е невалиден. Провери го в Настройки.');
       throw new Error(`Gemini: ${msg}`);
     }
+  }
+
+  // Кратка проба: отговаря ли моделът бързо в момента?
+  async function ping(key, model, sec = 25) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), sec * 1000);
+    try {
+      const body = { contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }], generationConfig: { maxOutputTokens: 20 } };
+      const th = thinkingFor(model); if (th) body.generationConfig.thinkingConfig = th;
+      const r = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
+      if (!r.ok) sick.set(model, Date.now());
+      return r.ok;
+    } catch { sick.set(model, Date.now()); return false; } finally { clearTimeout(timer); }
   }
 
   function parseJSON(text) {
@@ -111,5 +138,5 @@ const Gemini = (() => {
     throw new SyntaxError('Неразбираем отговор');
   }
 
-  return { listModels, pickDefaults, generate, parseJSON, isExhausted, QuotaError, BlockedError, TooLongError, ModelGoneError };
+  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isSick, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
 })();
