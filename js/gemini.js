@@ -8,6 +8,7 @@ const Gemini = (() => {
   class QuotaError extends Error { constructor(msg, daily, retryMs) { super(msg); this.daily = daily; this.retryMs = retryMs; } }
   class BlockedError extends Error {}
   class TooLongError extends Error {}
+  class ModelGoneError extends Error { constructor(msg, suggested) { super(msg); this.suggested = suggested; } }
 
   const exhausted = new Map(); // модел -> кога е изчерпан дневният лимит
   const isExhausted = (m) => { const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
@@ -92,6 +93,10 @@ const Gemini = (() => {
         await sleep(ms); continue;
       }
       if (r.status >= 500 && ++tries <= 6) { await sleep(8000 * tries); continue; }
+      if ([400, 403, 404].includes(r.status) && /no longer available|not found|not supported|deprecated|retired|discontinued/i.test(msg) && !/API key/i.test(msg)) {
+        const sug = (msg.match(/models\/[\w.-]*\w/g) || []).map((x) => x.slice(7)).filter((x) => x !== model);
+        throw new ModelGoneError(msg, sug[sug.length - 1]);
+      }
       if (r.status === 400 && /API key/i.test(msg)) throw new Error('Gemini ключът е невалиден. Провери го в Настройки.');
       throw new Error(`Gemini: ${msg}`);
     }
@@ -106,5 +111,5 @@ const Gemini = (() => {
     throw new SyntaxError('Неразбираем отговор');
   }
 
-  return { listModels, pickDefaults, generate, parseJSON, isExhausted, QuotaError, BlockedError, TooLongError };
+  return { listModels, pickDefaults, generate, parseJSON, isExhausted, QuotaError, BlockedError, TooLongError, ModelGoneError };
 })();

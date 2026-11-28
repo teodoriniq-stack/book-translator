@@ -1,6 +1,6 @@
 // Интерфейс: библиотека, проект, речник, настройки.
 const Settings = {
-  defaults: { key: '', model: 'gemini-2.5-flash', fallbackModel: 'gemini-2.5-flash-lite', chunkWords: 3000, delay: 6, searchNames: true },
+  defaults: { key: '', model: 'gemini-3.8-flash', fallbackModel: '', chunkWords: 3000, delay: 6, searchNames: true },
   get() { try { return { ...this.defaults, ...JSON.parse(localStorage.getItem('bt-settings') || '{}') }; } catch { return { ...this.defaults }; } },
   set(o) { localStorage.setItem('bt-settings', JSON.stringify({ ...this.get(), ...o })); },
 };
@@ -358,7 +358,7 @@ const App = (() => {
       try {
         const models = await Gemini.listModels(key);
         const known = Settings.get();
-        if (!models.some((m) => m.id === known.model)) {
+        if (!known.modelManual || !models.some((m) => m.id === known.model)) {
           const d = Gemini.pickDefaults(models);
           Settings.set({ key, model: d.model || known.model, fallbackModel: d.fallback || known.fallbackModel });
         } else Settings.set({ key });
@@ -386,7 +386,7 @@ const App = (() => {
       const st = Series.syncState();
       m.innerHTML = st.ok ? `<span class="ok">✓ ${esc(st.msg)} · ${Series.list().length} поредици</span>` : `<span class="warn">✕ ${esc(st.msg)}</span>`;
     });
-    v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', save));
+    v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', () => { save(); Settings.set({ modelManual: true }); }));
     if (s.key) test();
   }
 

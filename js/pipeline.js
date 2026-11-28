@@ -10,12 +10,38 @@ const Pipeline = (() => {
     if (!s.key) throw new Error('Липсва Gemini ключ (Настройки).');
     const models = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
     let last;
-    for (const m of models) {
-      if (Gemini.isExhausted(m)) { last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); continue; }
-      try { return await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay }); }
-      catch (e) { if (e instanceof Gemini.QuotaError && e.daily) { last = e; continue; } throw e; }
+    for (let m of models) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (Gemini.isExhausted(m)) { last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
+        try { return await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay }); }
+        catch (e) {
+          if (e instanceof Gemini.ModelGoneError) {
+            const n = await replaceModel(m, e.suggested);
+            if (n && n !== m) { m = n; continue; }
+          }
+          if (e instanceof Gemini.QuotaError && e.daily) { last = e; break; }
+          throw e;
+        }
+      }
     }
     throw last || new Error('Няма избран модел.');
+  }
+
+  // Google е спрял стар модел -> минаваме сами на новия и го запомняме.
+  async function replaceModel(old, suggested) {
+    const s = Settings.get();
+    let pick = suggested;
+    try {
+      const models = (await Gemini.listModels(s.key)).filter((x) => x.id !== old);
+      const d = Gemini.pickDefaults(models);
+      if (/lite/.test(old)) pick = d.fallback || pick || d.model;
+      else if (!pick || !models.some((x) => x.id === pick)) pick = d.model || pick;
+    } catch {}
+    if (!pick) return null;
+    if (s.model === old) Settings.set({ model: pick });
+    if (s.fallbackModel === old) Settings.set({ fallbackModel: pick === Settings.get().model ? '' : pick });
+    console.info(`Моделът ${old} е спрян, минавам на ${pick}`);
+    return pick;
   }
 
   // ---------- 1. Анализ: герои, родове, имена, термини ----------
