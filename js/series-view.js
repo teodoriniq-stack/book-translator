@@ -5,7 +5,7 @@ const SeriesView = (() => {
 
   function syncLine() {
     const st = Series.syncState();
-    if (!Series.cloudOn()) return '<span class="muted small">Само на това устройство. За обща библиотека с приятелка въведи код в <a href="#settings">Настройки</a>.</span>';
+    if (!Series.cloudOn()) return '<span class="muted small">Само на това устройство. Онлайн базата не е достъпна.</span>';
     return st.ok === false ? `<span class="warn small">✕ ${esc(st.msg)}</span>` : `<span class="ok small">☁ ${esc(st.msg || 'Онлайн')}</span>`;
   }
 

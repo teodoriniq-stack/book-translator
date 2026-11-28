@@ -19,7 +19,8 @@ const Series = (() => {
     const c = window.BT_CONFIG || {};
     const url = (s.cloudUrl || c.supabaseUrl || '').replace(/\/$/, '');
     const key = s.cloudKey || c.supabaseKey || '';
-    return url && key && s.space ? { url, key, space: s.space } : null;
+    const space = s.space || c.defaultSpace; // без личен код — общата библиотека на сайта
+    return url && key && space ? { url, key, space } : null;
   }
   async function spaceId(space) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('book-translator:' + space.trim().toLowerCase()));

@@ -278,8 +278,8 @@ const App = (() => {
       </div>
       <div class="panel">
         <h3>3. Обща библиотека с поредици</h3>
-        <p class="small">Речниците на поредиците (герои, същества, места, термини) се пазят онлайн и са общи за всички, които въведат <b>един и същ код</b>. Измислете си код, който знаете само вие (като парола), и го въведете на всички устройства.</p>
-        <label class="field">Код на библиотеката <input id="sSpace" type="password" value="${esc(s.space || '')}" placeholder="напр. дълга-тайна-фраза" autocomplete="off"></label>
+        <p class="small">Речниците на поредиците (герои, същества, места, термини) се пазят онлайн и са общи автоматично — <b>не е нужно да правиш нищо</b>. По желание можете да си въведете личен код (едно и също на всички ваши устройства), ако искате отделна, само ваша библиотека.</p>
+        <label class="field">Личен код (по избор) <input id="sSpace" type="password" value="${esc(s.space || '')}" placeholder="остави празно за общата библиотека" autocomplete="off"></label>
         <details class="small"><summary>Онлайн база (за напреднали)</summary>
           <label class="field">Supabase URL <input id="sCloudUrl" value="${esc(s.cloudUrl || '')}" placeholder="${esc((window.BT_CONFIG || {}).supabaseUrl || 'https://xxxx.supabase.co')}"></label>
           <label class="field">Supabase ключ (publishable/anon) <input id="sCloudKey" value="${esc(s.cloudKey || '')}" placeholder="${(window.BT_CONFIG || {}).supabaseKey ? 'вграден в сайта' : 'sb_publishable_…'}"></label>
