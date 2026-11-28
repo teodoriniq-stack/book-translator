@@ -76,6 +76,7 @@ const App = (() => {
 
   async function addFile(file) {
     const ext = file.name.split('.').pop().toLowerCase();
+    if (ext === 'json') return importBook(file);
     if (!['epub', 'txt'].includes(ext)) return UI.toast('Поддържат се само EPUB и TXT файлове.');
     UI.toast('Чета книгата…');
     try {
@@ -92,6 +93,46 @@ const App = (() => {
       console.error(e);
       UI.toast('Грешка: ' + e.message, 6000);
     }
+  }
+
+  // ---------- Пренасяне между устройства ----------
+  function abToB64(ab) {
+    const bytes = new Uint8Array(ab);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function b64ToAb(b64) {
+    const s = atob(b64);
+    const bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return bytes.buffer;
+  }
+  async function exportBook(id) {
+    const p = await Pipeline.load(id);
+    const ab = await DB.getFile(id);
+    const data = { format: 'book-translator-book', v: 1, exportedAt: Date.now(), project: { ...p, status: p.status === 'running' ? 'paused' : p.status }, file: abToB64(ab) };
+    const title = ((p.analysis && p.analysis.title_bg) || p.meta.title || p.fileName).replace(/[\\/:*?"<>|]/g, '');
+    UI.download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `${title} (превод за пренасяне).json`);
+    UI.toast('Файлът е готов. Прати го на другото устройство и го пусни в Библиотеката там.', 6000);
+  }
+  async function importBook(file) {
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { data = null; }
+    if (!data || data.format !== 'book-translator-book') {
+      return UI.toast('Това не е файл с изнесена книга. (За речници ползвай „Моят речник“ или „Поредици“.)', 6000);
+    }
+    const p = data.project;
+    const existing = await DB.getProject(p.id);
+    if (existing) {
+      const r = await UI.modal(`<h3>Тази книга вече я има тук</h3><p>Да я заменя ли с версията от файла? Промените, направени на това устройство след изнасянето, ще се загубят.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn primary" data-v="yes">Замени</button></div>`);
+      if (r.v !== 'yes') return;
+      Pipeline.stop(p.id);
+    }
+    await DB.putFile(p.id, b64ToAb(data.file));
+    await DB.putProject(p);
+    UI.toast('Книгата е пренесена');
+    location.hash = 'project/' + p.id;
   }
 
   // ---------- Проект ----------
@@ -164,6 +205,7 @@ const App = (() => {
         <p class="muted small">✓ = намерено от автора в интернет · 📘 = от официалния превод · 📚 = от речника на поредицата · сивите редове са открити по време на превода.</p>
       </div>` : ''}
       <div class="danger-zone">
+        <button id="btnExport" class="btn ghost" title="Файл, с който продължаваш на телефона или на друг компютър">📤 Пренеси на друго устройство</button>
         <button id="btnRedo" class="btn ghost" ${running ? 'disabled' : ''}>↻ Преведи цялата книга наново</button>
         <button id="btnDel" class="btn ghost danger">🗑 Изтрий книгата</button>
       </div>`;
@@ -174,6 +216,7 @@ const App = (() => {
     on('#btnStop', () => { Pipeline.stop(id); UI.toast('Спирам след текущото парче…'); });
     on('#btnEdit', () => { location.hash = 'edit/' + id; });
     on('#btnDown', () => download(id));
+    on('#btnExport', () => exportBook(id));
     on('#btnDel', async () => {
       const r = await UI.modal(`<h3>Да изтрия ли „${esc(title)}“?</h3><p>Преводът и редакциите ще се загубят безвъзвратно.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Изтрий</button></div>`);
       if (r.v === 'yes') { Pipeline.stop(id); await DB.deleteProject(id); location.hash = 'library'; }
@@ -269,6 +312,7 @@ const App = (() => {
         <label class="field">API ключ <input id="sKey" type="password" value="${esc(s.key)}" placeholder="AQ.… или AIza…" autocomplete="off"></label>
         <p class="muted small">Ключът се пази само в този браузър и се праща единствено към Google.</p>
         <button class="btn primary" id="sTest">Запази и провери</button> <span id="sTestMsg" class="small"></span>
+        <p class="small" style="margin-top:14px">Ползваш чужд или служебен компютър? <button class="link" id="sForget">Изтрий ключа и книгите от този браузър</button></p>
       </div>
       <div class="panel">
         <h3>2. Модел</h3>
@@ -324,6 +368,14 @@ const App = (() => {
     };
     $('#sTest', v).addEventListener('click', async () => { save(); await test(); });
     $('#sSave', v).addEventListener('click', () => { save(); UI.toast('Запазено'); });
+    $('#sForget', v).addEventListener('click', async () => {
+      const r = await UI.modal(`<h3>Да изчистя ли този браузър?</h3><p>Ще изтрия от <b>това устройство</b> Gemini ключа, настройките и всички книги и преводи. Ключът ти в Google остава и можеш да го поставиш пак по всяко време. Речниците на поредиците остават в общата онлайн библиотека.</p><p class="small">Ако искаш да запазиш някоя книга, първо я пренеси („📤 Пренеси на друго устройство“).</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Изтрий всичко тук</button></div>`);
+      if (r.v !== 'yes') return;
+      for (const p of await DB.listProjects()) { Pipeline.stop(p.id); await DB.deleteProject(p.id); }
+      localStorage.clear();
+      UI.toast('Браузърът е изчистен');
+      location.hash = 'library'; route();
+    });
     $('#sSync', v).addEventListener('click', async () => {
       Settings.set({ space: $('#sSpace', v).value.trim(), cloudUrl: $('#sCloudUrl', v).value.trim(), cloudKey: $('#sCloudKey', v).value.trim() });
       const m = $('#sSyncMsg', v);
