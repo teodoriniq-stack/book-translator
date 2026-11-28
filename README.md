@@ -2,7 +2,7 @@
 
 Превежда цели книги от английски на български, без да пипа оформлението. Работи изцяло в браузъра и е безплатен.
 
-**Отвори го тук:** https://msvdm.github.io/book-translator/
+**Отвори го тук:** https://teodoriniq-stack.github.io/book-translator/
 
 ## Какво може
 

@@ -1,7 +1,7 @@
 КНИЖЕН ПРЕВОДАЧ — КАК ДА ЗАПОЧНЕШ
 ==================================
 
-Сайтът: https://msvdm.github.io/book-translator/
+Сайтът: https://teodoriniq-stack.github.io/book-translator/
 
 Превежда цели книги (EPUB или TXT) от английски на български
 и запазва корицата, главите и оформлението.
@@ -20,7 +20,7 @@
 4. Появява се прозорче "API key details".
    Натисни бутона  "Copy key"  долу вдясно.
    (Ключът е дълъг ред, който започва с  AQ.  или  AIza )
-5. Отвори сайта:  https://msvdm.github.io/book-translator/
+5. Отвори сайта:  https://teodoriniq-stack.github.io/book-translator/
 6. Горе вдясно натисни  "Настройки".
 7. Постави ключа в първото поле ("API ключ")
    и натисни  "Запази и провери".
