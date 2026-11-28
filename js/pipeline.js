@@ -163,6 +163,11 @@ const Pipeline = (() => {
     running.set(id, ctl);
     let p = await DB.getProject(id);
     ctl.p = p;
+    // телефонът да не заспива по време на превод (иначе браузърът спира работата)
+    let lock = null;
+    try { if (navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch {}
+    const relock = async () => { if (document.visibilityState === 'visible' && running.has(id) && navigator.wakeLock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} } };
+    document.addEventListener('visibilitychange', relock);
     try {
       p.status = 'running'; p.error = null;
       await DB.putProject(p); emit(p);
@@ -187,6 +192,8 @@ const Pipeline = (() => {
       else { p.status = 'paused'; p.error = e.message || String(e); }
     } finally {
       running.delete(id);
+      document.removeEventListener('visibilitychange', relock);
+      if (lock) lock.release().catch(() => {});
       await DB.putProject(p);
       emit(p);
     }

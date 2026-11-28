@@ -114,3 +114,15 @@ main:has(#view-editor:not(.hidden)) { max-width: 1500px; }
   .chapters { position: static; max-height: 220px; }
   .row { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 600px) {
+  .top { padding: 10px 14px; }
+  .brand { font-size: 1.05rem; }
+  .top nav a { margin-left: 12px; font-size: 13.5px; }
+  main { padding: 16px 12px; }
+  h1 { font-size: 1.4rem; }
+  .proj-head .actions .btn { flex: 1 1 100%; justify-content: center; }
+  .tbl { font-size: 13px; } .tbl th:nth-child(4), .tbl td:nth-child(4) { display: none; }
+  .row { font-size: 15px; padding: 10px 4px; }
+  .tools button { opacity: 1; }
+}
