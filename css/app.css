@@ -132,3 +132,4 @@ main:has(#view-editor:not(.hidden)) { max-width: 1500px; }
 .books { margin: 0; padding-left: 18px; }
 .add-row { margin-top: 10px; } .add-row select { padding: 7px; border: 1px solid var(--line); border-radius: 8px; }
 details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
+.ver { font: 11px var(--sans); color: var(--muted); }
