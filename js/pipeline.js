@@ -4,11 +4,25 @@ const Pipeline = (() => {
   const listeners = new Set();
   const emit = (p, msg) => listeners.forEach((f) => f(p, msg));
 
+  class NeedLiteError extends Error {}
+  const isLite = (m) => /lite/.test(m || '');
+  let allowLite = true;
+  let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
+
+  // Кога Google подновява безплатния дневен лимит (полунощ в Калифорния).
+  function nextReset() {
+    const now = new Date();
+    const la = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    const next = new Date(la); next.setHours(24, 0, 0, 0);
+    return next.getTime() + (now - la);
+  }
+
   // Извикване с автоматично минаване към резервния модел при изчерпан дневен лимит.
   async function call(opts, forceModel) {
     const s = Settings.get();
     if (!s.key) throw new Error('Липсва Gemini ключ (Настройки).');
-    const queue = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+    let queue = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+    if (!allowLite && !forceModel) queue = queue.filter((m) => !isLite(m));
     const tried = [];
     let last, backups = false;
     while (queue.length) {
@@ -20,6 +34,7 @@ const Pipeline = (() => {
         if (Gemini.isExhausted(m)) { last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
         try {
           const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });
+          lastUsed = m;
           // проработил резервен модел -> продължаваме с него, докато и той не откаже
           if (!forceModel && m !== Settings.get().model && !/lite/.test(m)) { Settings.set({ model: m }); console.info('Минавам на модел', m); }
           return res;
@@ -37,7 +52,12 @@ const Pipeline = (() => {
       }
       if (!tried.includes(m)) tried.push(m);
       // основните са претоварени/изчерпани -> пробваме и други налични модели
-      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried))); }
+      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried)).filter((m) => allowLite || !isLite(m))); }
+    }
+    // добрите модели са изчерпали лимита си, а има по-лек -> питаме те
+    if (!allowLite && !forceModel && last instanceof Gemini.QuotaError && last.daily) {
+      const lite = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isLite(m) && !Gemini.isExhausted(m)) : [];
+      if (lite.length) throw new NeedLiteError('Добрите модели изчерпаха дневния си лимит.');
     }
     throw last || new Error('Няма избран модел.');
   }
@@ -280,12 +300,15 @@ const Pipeline = (() => {
     try { if (navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch {}
     const relock = async () => { if (document.visibilityState === 'visible' && running.has(id) && navigator.wakeLock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} } };
     document.addEventListener('visibilitychange', relock);
+    allowLite = p.allowLite !== false && p.allowLite !== undefined;
     try {
-      p.status = 'running'; p.error = null;
+      p.status = 'running'; p.error = null; delete p.resumeAt;
+      p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
       await chooseModel(p);
       if (!p.analysis || (!p.analysis.ok && !(p.analysis.characters || []).length)) {
-        emit(p, 'Анализирам книгата: герои, родове, имена, термини…');
+        p._run = { phase: 'analysis', t0: Date.now() };
+        emit(p, 'Анализирам книгата: герои, родове, имена, термини… (при голяма книга отнема няколко минути)');
         await patient(p, ctl, () => analyze(p));
         emit(p);
       } else if (p.series) {
@@ -298,10 +321,14 @@ const Pipeline = (() => {
         return;
       }
       const cw = Settings.get().chunkWords; const chunks = makeChunks(p, !cw || cw === 3000 ? 5000 : cw); // 3000 беше старата стойност
-      for (const ch of chunks) {
+      const t0 = Date.now();
+      for (let i = 0; i < chunks.length; i++) {
+        const ch = chunks[i];
         if (ctl.stop) break;
+        p._run = { phase: 'translate', i: i + 1, n: chunks.length, t0, tc: Date.now(), avg: i ? (Date.now() - t0) / i : 0, model: lastUsed || Settings.get().model };
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
         await patient(p, ctl, () => translateList(p, ch.filter((b) => b.st === 'new')));
+        p._run.model = lastUsed || p._run.model;
         await DB.putProject(p);
         emit(p);
       }
@@ -311,10 +338,13 @@ const Pipeline = (() => {
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);
-      if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }
-      else if (e instanceof Gemini.QuotaError && e.daily) { p.status = 'paused'; p.error = 'Безплатният дневен лимит на Gemini е изчерпан. Прогресът е запазен — натисни „Продължи“ утре (или избери друг модел в Настройки).'; }
+      if (e instanceof NeedLiteError) { p.status = 'decide'; p.resumeAt = nextReset(); }
+      else if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }
+      else if (e instanceof Gemini.QuotaError && e.daily) { p.status = 'waiting'; p.resumeAt = nextReset(); p.error = 'Безплатният дневен лимит на всички модели е изчерпан. Прогресът е запазен.'; }
       else { p.status = 'paused'; p.error = e.message || String(e); }
     } finally {
+      allowLite = true;
+      delete p._run;
       running.delete(id);
       document.removeEventListener('visibilitychange', relock);
       if (lock) lock.release().catch(() => {});
@@ -339,7 +369,7 @@ const Pipeline = (() => {
   }
 
   return {
-    run, retranslateOne, lookup, progress, importOfficial,
+    run, retranslateOne, lookup, progress, importOfficial, nextReset,
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },

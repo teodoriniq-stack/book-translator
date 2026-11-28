@@ -57,7 +57,7 @@ const App = (() => {
   }
 
   // ---------- Библиотека ----------
-  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената' };
+  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената', decide: '✋ Чака решение', waiting: '⏳ Чака лимита да се поднови' };
 
   async function renderLibrary() {
     $('#keyWarning').classList.toggle('hidden', !!Settings.get().key);
@@ -154,7 +154,7 @@ const App = (() => {
         </div>
         <div class="actions">
           ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
-            : p.status === 'review' ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
+            : ['review', 'decide'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
           <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
           <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
         </div>
@@ -164,6 +164,8 @@ const App = (() => {
         <div class="progress-line"><b>${pr.pct}%</b> · ${pr.done} от ${pr.total} абзаца
           ${pr.flagged ? ` · <a href="#edit/${id}" class="warn">⚠ ${pr.flagged} за преглед</a>` : ''}
           <span id="liveMsg" class="muted">${running ? esc(msg || 'Работя…') : ''}</span></div>
+        ${running ? '<div id="liveTimer" class="small muted"></div>' : ''}
+        ${p.status === 'waiting' && p.resumeAt ? `<div class="notice">⏳ Лимитът се подновява около <b>${fmtTime(p.resumeAt)}</b> (след ${fmtLeft(p.resumeAt - Date.now())}). Ако страницата е отворена, преводът продължава сам. Или натисни „Продължи“ по-късно.</div>` : ''}
         ${p.error ? `<div class="notice">${esc(p.error)}</div>` : ''}
         ${running ? '<p class="muted small">Можеш да ползваш други страници в този прозорец, но не затваряй раздела. Ако го затвориш — прогресът е запазен и продължаваш оттам, където спря.</p>' : ''}
         ${!Settings.get().key ? '<div class="notice">Липсва Gemini ключ — въведи го в <a href="#settings">Настройки</a>.</div>' : ''}
@@ -176,6 +178,7 @@ const App = (() => {
         ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
       </div>
       ${p.status === 'review' && a ? nameReview(p) : ''}
+      ${p.status === 'decide' ? decidePanel(p) : ''}
       ${a ? `
       <div class="grid2">
         <div class="panel">
@@ -258,9 +261,59 @@ const App = (() => {
       renderProject(id);
     });
     bindNameReview(p, id);
+    bindDecide(p, id);
+    const lt = $('#liveTimer', v); if (lt) lt.textContent = liveTimerText(p);
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
     if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
     if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
+  }
+
+  // ---------- време ----------
+  const fmtTime = (t) => new Date(t).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' }) + (new Date(t).toDateString() !== new Date().toDateString() ? ' утре' : '');
+  function fmtLeft(ms) {
+    if (!(ms > 0)) return 'малко';
+    const m = Math.round(ms / 60000);
+    if (m < 1) return 'по-малко от минута';
+    if (m < 60) return `${m} мин`;
+    const h = Math.floor(m / 60), r = m % 60;
+    return `${h} ч${r ? ' ' + r + ' мин' : ''}`;
+  }
+  function liveTimerText(p) {
+    const r = p && p._run;
+    if (!r) return '';
+    const el = fmtLeft(Date.now() - r.t0);
+    if (r.phase === 'analysis') return `Анализът върви от ${el}.`;
+    if (r.phase !== 'translate') return '';
+    const left = r.avg ? r.avg * (r.n - r.i + 1) - (Date.now() - r.tc) : 0;
+    return `Парче ${r.i} от ${r.n} · работи от ${el}${r.avg ? ` · остават около ${fmtLeft(left)}` : ''}${r.model ? ` · модел ${r.model}` : ''}`;
+  }
+
+  // ---------- Добрите модели свършиха -> питаме ----------
+  function decidePanel(p) {
+    const pr = Pipeline.progress(p);
+    const left = p.blocks.filter((b) => b.st === 'new').reduce((s, b) => s + b.plain.split(/\s+/).length, 0);
+    const chunks = Math.max(1, Math.ceil(left / 5000));
+    return `<div class="panel review" id="decide">
+      <h3>✋ Добрите модели изчерпаха днешния си безплатен лимит</h3>
+      <p>Преведени са <b>${pr.pct}%</b>. Остават около ${chunks} ${chunks === 1 ? 'парче' : 'парчета'} (≈ ${left.toLocaleString('bg')} думи).</p>
+      <div class="grid2">
+        <div><b>Продължи сега с по-лекия модел</b><p class="small">Flash-Lite има много по-голям дневен лимит. Преводът е малко по-обикновен, но родовете, имената и форматирането се пазят. Ще отнеме приблизително ${fmtLeft(chunks * 2 * 60000)}.</p>
+          <button class="btn primary" data-decide="lite">Продължи с по-лекия модел</button></div>
+        <div><b>Изчакай добрите модели</b><p class="small">Лимитът се подновява около <b>${fmtTime(p.resumeAt || Pipeline.nextReset())}</b> (след ${fmtLeft((p.resumeAt || Pipeline.nextReset()) - Date.now())}). Ако страницата е отворена, преводът продължава сам.</p>
+          <button class="btn" data-decide="wait">Изчакай</button></div>
+      </div>
+      <p class="small muted">Решението важи за тази книга. Можеш да го промениш с „Продължи“ по-късно.</p>
+    </div>`;
+  }
+  function bindDecide(p, id) {
+    const box = $('#decide');
+    if (!box) return;
+    box.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', async () => {
+      const q = await Pipeline.load(id);
+      if (b.dataset.decide === 'lite') { q.allowLite = true; await DB.putProject(q); Pipeline.run(id); }
+      else { q.allowLite = false; q.status = 'waiting'; q.resumeAt = q.resumeAt || Pipeline.nextReset(); await DB.putProject(q); }
+      setTimeout(() => renderProject(id), 100);
+    }));
   }
 
   // ---------- Избор как да се пишат имената ----------
@@ -275,18 +328,15 @@ const App = (() => {
     const rows = ask.map(({ c, i }) => `<tr data-i="${i}" data-kind="${isNick(c) ? 'nick' : 'name'}">
         <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.role, c.pron ? 'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
         <td>${radio(i, 'cyr', c, c.bgCyr || c.bg || '?')}</td>
-        <td>${radio(i, 'lat', c, c.name)}</td>
         <td>${c.meaning_bg ? radio(i, 'tr', c, c.meaning_bg) : '<span class="muted">—</span>'}</td>
         <td><input class="nm-out" value="${esc(val(c, def(c)))}"></td></tr>`).join('');
     return `<div class="panel review" id="nameReview">
       <h3>✋ Как да се пишат имената?</h3>
-      <p class="small">Анализът е готов. Избери за всяко име как да изглежда в превода. Предложението вече е отбелязано и можеш да го поправиш в полето вдясно. После натисни <b>„Продължи превода“</b>.</p>
+      <p class="small">Анализът е готов. Избери за всяко име дали да се изпише на кирилица, или да се преведе (преводът се предлага само когато името има значение). Предложението вече е отбелязано и можеш да го поправиш в полето вдясно. После натисни <b>„Продължи превода“</b>.</p>
       <div class="bulk small">
-        <span>Всички имена:</span> <button class="btn small" data-all="cyr" data-kind="name">на кирилица</button> <button class="btn small" data-all="lat" data-kind="name">на латиница</button>
-        <span class="sep">·</span>
-        <span>Всички прякори:</span> <button class="btn small" data-all="tr" data-kind="nick">преведени</button> <button class="btn small" data-all="cyr" data-kind="nick">на кирилица</button> <button class="btn small" data-all="lat" data-kind="nick">на латиница</button>
+        <span>Всички прякори и говорящи имена:</span> <button class="btn small" data-all="tr" data-kind="nick">преведени</button> <button class="btn small" data-all="cyr" data-kind="nick">на кирилица</button>
       </div>
-      <table class="tbl names"><thead><tr><th>В оригинала</th><th>Кирилица</th><th>Латиница</th><th>Превод</th><th>В книгата ще е</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="tbl names"><thead><tr><th>В оригинала</th><th>На кирилица</th><th>Преведено</th><th>В книгата ще е</th></tr></thead><tbody>${rows}</tbody></table>
       ${known.length ? `<p class="small muted">📚 Вече решени от поредицата: ${known.map((c) => esc(c.bg)).join(', ')}</p>` : ''}
       <div class="actions"><button id="btnNamesOk" class="btn primary">✓ Продължи превода</button></div>
     </div>`;
@@ -377,6 +427,13 @@ const App = (() => {
         </ol>
         <label class="field">API ключ <input id="sKey" type="password" value="${esc(s.key)}" placeholder="AQ.… или AIza…" autocomplete="off"></label>
         <p class="muted small">Ключът се пази само в този браузър и се праща единствено към Google.</p>
+        <details class="small"><summary><b>Имаш платен Google AI Pro / Ultra?</b> Тогава можеш да махнеш дневните лимити</summary>
+          <p>Абонаментът за приложението Gemini не важи директно за ключа, но включва безплатни <b>месечни кредити за Gemini API</b> (за AI Pro около $10 на месец). С тях същият ключ минава на платения план: хиляди заявки на ден вместо 20 и най-добрите модели през цялото време. Средна книга струва малка част от тези кредити.</p>
+          <ol><li>Отвори <a href="https://aistudio.google.com" target="_blank" rel="noopener">aistudio.google.com</a> със същия Google профил, с който плащаш абонамента.</li>
+          <li>Потърси раздела за кредити или таксуване (Billing / Credits) и активирай кредитите от абонамента. Google може да поиска еднократно да въведеш карта и малко предплащане (около $5).</li>
+          <li>Това е всичко. Сайтът продължава със същия ключ, само без лимитите.</li></ol>
+          <p class="muted">Плащането и картата въвеждаш ти в Google. Сайтът никога не ги вижда.</p>
+        </details>
         <button class="btn primary" id="sTest">Запази и провери</button> <span id="sTestMsg" class="small"></span>
         <p class="small" style="margin-top:14px">Ползваш чужд или служебен компютър? <button class="link" id="sForget">Изтрий ключа и книгите от този браузър</button></p>
       </div>
@@ -477,7 +534,17 @@ const App = (() => {
       } else if (!view || view === 'library') renderLibrary();
     });
     route();
-    Series.pull(); // последните речници от общата библиотека
+    Series.pull();
+    // живо обновяване на часовника и автоматично продължаване след подновен лимит
+    setInterval(async () => {
+      const [view, id] = location.hash.slice(1).split('/');
+      if (view === 'project' && id && Pipeline.isRunning(id)) { const p = await Pipeline.load(id); const lt = $('#liveTimer'); if (lt) lt.textContent = liveTimerText(p); }
+    }, 1000);
+    setInterval(async () => {
+      for (const p of await DB.listProjects()) {
+        if (p.status === 'waiting' && p.resumeAt && Date.now() > p.resumeAt + 5 * 60000 && !Pipeline.isRunning(p.id)) Pipeline.run(p.id);
+      }
+    }, 60000); // последните речници от общата библиотека
   }
 
   return { init, download, renderProject };
