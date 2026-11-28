@@ -15,6 +15,7 @@
     <a class="brand" href="#library">📖 Книжен преводач</a>
     <nav>
       <a href="#library" data-nav="library">Библиотека</a>
+      <a href="#series" data-nav="series">Поредици</a>
       <a href="#glossary" data-nav="glossary">Моят речник</a>
       <a href="#settings" data-nav="settings">Настройки</a>
     </nav>
@@ -41,6 +42,7 @@
       <aside id="dictPanel" class="dict hidden"></aside>
     </section>
 
+    <section id="view-series" class="view hidden"></section>
     <section id="view-glossary" class="view hidden"></section>
     <section id="view-settings" class="view hidden"></section>
   </main>
@@ -49,14 +51,17 @@
   <button id="lookupBtn" class="lookup-btn hidden">🔍 Речник</button>
   <div id="toast" class="toast"></div>
 
+  <script src="config.js"></script>
   <script src="js/db.js"></script>
   <script src="js/glossary.js"></script>
+  <script src="js/series.js"></script>
   <script src="js/book.js"></script>
   <script src="js/punct.js"></script>
   <script src="js/gemini.js"></script>
   <script src="js/prompts.js"></script>
   <script src="js/pipeline.js"></script>
   <script src="js/editor.js"></script>
+  <script src="js/series-view.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

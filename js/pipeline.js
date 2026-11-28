@@ -34,10 +34,18 @@ const Pipeline = (() => {
     a.characters = (a.characters || []).filter((c) => c && c.name);
     a.terms = (a.terms || []).filter((t) => t && t.en);
     p.analysis = a;
+    // поредица: взимаме вече известните имена (и от другите книги / от приятелката)
+    if (!p.series && a.series && a.series.name) p.series = Series.ensure(a.series.name, p.meta.author);
+    if (p.series) {
+      emit(p, 'Зареждам речника на поредицата…');
+      await Series.pull();
+      Series.applyTo(p);
+      Series.addBook(p.series, p.meta.title, a.series && a.series.number);
+    }
     await DB.putProject(p);
 
-    // произношение на необичайни имена (търсене в интернет)
-    const names = a.characters.filter((c) => c.unusual_name).map((c) => c.name).slice(0, 40);
+    // произношение на необичайни имена (търсене в интернет) — без вече потвърдените от поредицата
+    const names = a.characters.filter((c) => c.unusual_name && !c.fromSeries).map((c) => c.name).slice(0, 40);
     if (names.length && Settings.get().searchNames !== false) {
       emit(p, 'Търся в интернет как авторът произнася имената…');
       try {
@@ -50,6 +58,27 @@ const Pipeline = (() => {
         await DB.putProject(p);
       } catch (e) { if (e instanceof Gemini.QuotaError && e.daily) throw e; console.warn('Търсенето на произношение не успя', e); }
     }
+    Series.collectFrom(p);
+  }
+
+  // Официален български превод (+ по желание английски оригинал) -> речник на поредицата.
+  async function importOfficial(seriesKey, bgFile, enFile) {
+    const textOf = async (f) => {
+      const ab = await f.arrayBuffer();
+      const d = /\.epub$/i.test(f.name) ? await Book.extractEpub(ab) : Book.extractTxt(ab, f.name);
+      return { text: d.blocks.map((b) => b.plain).join(String.fromCharCode(10)), title: d.meta.title };
+    };
+    const bg = await textOf(bgFile);
+    const en = enFile ? await textOf(enFile) : null;
+    const cut = (t, n) => (t.length <= n ? t : t.slice(0, n * 0.7) + '\n[…]\n' + t.slice(-n * 0.3));
+    const s = Series.get(seriesKey);
+    const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildOfficial(s.name, cut(bg.text, en ? 330000 : 500000), en ? cut(en.text, 250000) : ''), json: true, temperature: 0.1, maxTokens: 65536 });
+    if (r.blocked) throw new Error('Gemini отказа да обработи книгата. Опитай с резервния модел или с TXT.');
+    const data = Gemini.parseJSON(r.text);
+    const entries = (data.entries || []).filter((e) => e && e.name && e.bg).map((e) => ({ ...e, kind: e.kind === 'c' ? 'c' : 't', src: 'official' }));
+    Series.upsert(seriesKey, entries);
+    Series.addBook(seriesKey, bg.title || bgFile.name, null);
+    return entries.length;
   }
 
   // ---------- 2. Превод ----------
@@ -175,6 +204,9 @@ const Pipeline = (() => {
         emit(p, 'Анализирам книгата: герои, родове, имена, термини…');
         await analyze(p);
         emit(p);
+      } else if (p.series) {
+        await Series.pull(); // последните промени от приятелката
+        Series.applyTo(p);
       }
       const chunks = makeChunks(p, Settings.get().chunkWords || 3000);
       for (const ch of chunks) {
@@ -184,6 +216,7 @@ const Pipeline = (() => {
         await DB.putProject(p);
         emit(p);
       }
+      Series.collectFrom(p); // новите имена, открити по време на превода
       const pr = progress(p);
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
@@ -215,7 +248,7 @@ const Pipeline = (() => {
   }
 
   return {
-    run, retranslateOne, lookup, progress,
+    run, retranslateOne, lookup, progress, importOfficial,
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },

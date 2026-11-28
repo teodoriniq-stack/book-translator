@@ -54,7 +54,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     const chars = (a.characters || []).filter((c) => (a.characters.length <= 30) || mentions(lower, [c.name, ...(c.aliases || []), (c.name || '').split(' ')[0]]));
     const terms = (a.terms || []).filter((t) => mentions(lower, [t.en]));
     const glob = (Glossary.all() || []).filter((g) => g.en && mentions(lower, [g.en]));
-    const prefs = [...(p.prefs || []), ...Glossary.prefs()];
+    const prefs = [...(p.prefs || []), ...(p.series ? Series.prefs(p.series) : []), ...Glossary.prefs()];
     let s = `BOOK\n${bookInfo(p)}\n`;
     if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
     if (terms.length || glob.length) s += `\nGLOSSARY\n` + [...terms, ...glob].map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
@@ -72,6 +72,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     return `Analyse this book and return JSON with exactly this shape:
 {
  "title_bg": "Bulgarian title (use the official Bulgarian edition title if one exists)",
+ "series": {"name": "English series name, or empty string if standalone", "number": 1},
  "genre": "…", "tone": "short description of voice/register",
  "style_notes": "anything a translator must keep (slang level, archaic speech, humour…)",
  "narration": {"person": "first|third|mixed", "narrators": [{"name": "…", "gender": "male|female|unknown", "when": "e.g. chapters headed with her name / whole book"}]},
@@ -93,6 +94,18 @@ Names: ${names.join(', ')}
 Answer ONLY with a JSON array: [{"source": "Name", "pronunciation": "e.g. RISE-and", "bg": "Райсънд", "found": true}] — set "found" false if you found no source and are guessing.`;
   }
 
+  function buildOfficial(seriesName, bgText, enText) {
+    return `Below is the OFFICIAL published Bulgarian translation of a book from the series "${seriesName}"${enText ? ', followed by the English original of the same book' : ''}.
+Extract every proper name and special term exactly as the official Bulgarian translation renders it: characters (also minor ones, nicknames), creatures and races, places, titles and ranks, magic, objects, organisations, invented words.
+For each give the English original${enText ? ' (find it in the English text)' : ' (use your knowledge of the series; if unsure, give your best guess and say so in note)'}.
+Return ONLY JSON: {"entries":[{"kind":"c|t","name":"English original","aliases":["English nicknames"],"bg":"exact Bulgarian form from the translation","gender":"male|female|unknown|group (characters only)","role":"very short","note":"…"}]}
+kind "c" = character/person, "t" = everything else.
+
+BULGARIAN TRANSLATION:
+${bgText}
+${enText ? '\nENGLISH ORIGINAL:\n' + enText : ''}`;
+  }
+
   function buildLookup(phrase, sentence, meta, isBg) {
     if (isBg) {
       return `Ти си български езиков редактор. Дума/израз: „${phrase}“\nКонтекст: ${sentence}\nДай кратко: значение, 5-8 синонима или по-добри варианти за този контекст, правопис/ударение ако е важно, и дали формата (род, число, време) е правилна в контекста. Пиши на български, без увод.`;
@@ -100,5 +113,5 @@ Answer ONLY with a JSON array: [{"source": "Name", "pronunciation": "e.g. RISE-a
     return `Ти си преводач от английски на български. Книга: ${meta.title || ''}.\nИзраз: "${phrase}"\nИзречение: ${sentence}\nОтговори кратко на български, без увод:\n1) Какво означава тук (идиом, фразеологичен глагол, жаргон ли е?).\n2) 3-6 български варианта, подходящи за този контекст, най-добрият първи.\n3) Пример как би звучало цялото изречение на хубав български.`;
   }
 
-  return { translateSystem, schema, buildTranslate, analysisSystem, buildAnalysis, buildPronunciation, buildLookup, GENDER };
+  return { translateSystem, schema, buildTranslate, analysisSystem, buildAnalysis, buildPronunciation, buildOfficial, buildLookup, GENDER };
 })();

@@ -51,6 +51,7 @@ const App = (() => {
     if (view === 'project' && id) { show('project'); return renderProject(id); }
     if (view === 'edit' && id) { show('editor'); return Editor.open(id); }
     if (view === 'glossary') { show('glossary'); return renderGlossary(); }
+    if (view === 'series') { show('series'); return SeriesView.render(id ? decodeURIComponent(id) : null); }
     if (view === 'settings') { show('settings'); return renderSettings(); }
     show('library'); renderLibrary();
   }
@@ -102,6 +103,7 @@ const App = (() => {
     const running = Pipeline.isRunning(id);
     const a = p.analysis;
     const title = (a && a.title_bg) || p.meta.title || p.fileName;
+    const badge = (x) => (x.fromSeries === 'official' ? ' <span title="от официалния български превод">📘</span>' : x.fromSeries ? ' <span title="от речника на поредицата">📚</span>' : '');
     const gOpts = (g) => ['female', 'male', 'unknown', 'group'].map((v) => `<option value="${v}" ${g === v ? 'selected' : ''}>${Prompts.GENDER[v]}</option>`).join('');
     $('#view-project').innerHTML = `
       <div class="proj-head">
@@ -125,6 +127,13 @@ const App = (() => {
         ${running ? '<p class="muted small">Можеш да ползваш други страници в този прозорец, но не затваряй раздела. Ако го затвориш — прогресът е запазен и продължаваш оттам, където спря.</p>' : ''}
         ${!Settings.get().key ? '<div class="notice">Липсва Gemini ключ — въведи го в <a href="#settings">Настройки</a>.</div>' : ''}
       </div>
+      <div class="panel series-bar">
+        <span>📚 Поредица:</span>
+        <input id="seriesName" list="seriesNames" placeholder="напр. A Court of Thorns and Roses" value="${esc(p.series ? (Series.get(p.series) || {}).name || '' : '')}">
+        <datalist id="seriesNames">${Series.list().map((s) => `<option value="${esc(s.name)}">`).join('')}</datalist>
+        <button class="btn small" id="btnSeries">Свържи</button>
+        ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
+      </div>
       ${a ? `
       <div class="grid2">
         <div class="panel">
@@ -138,7 +147,7 @@ const App = (() => {
         <div class="panel">
           <h3>Термини и места</h3>
           <table class="tbl"><thead><tr><th>Английски</th><th>Български</th></tr></thead><tbody>
-          ${(a.terms || []).map((t, i) => `<tr><td>${esc(t.en)}</td><td><input data-term="${i}" value="${esc(t.bg)}"></td></tr>`).join('') || '<tr><td colspan="2" class="muted">няма</td></tr>'}
+          ${(a.terms || []).map((t, i) => `<tr><td>${esc(t.en)}${badge(t)}</td><td><input data-term="${i}" value="${esc(t.bg)}"></td></tr>`).join('') || '<tr><td colspan="2" class="muted">няма</td></tr>'}
           </tbody></table>
         </div>
       </div>
@@ -146,13 +155,13 @@ const App = (() => {
         <h3>Карта на героите <span class="muted small">— родът определя граматиката в превода. Поправи, ако нещо е грешно; важи за оттук нататък.</span></h3>
         <table class="tbl"><thead><tr><th>Име</th><th>На български</th><th>Пол</th><th>Роля</th><th>Произношение</th></tr></thead><tbody>
         ${(a.characters || []).map((c, i) => `<tr${c.auto ? ' class="auto"' : ''}>
-          <td>${esc(c.name)}${c.aliases && c.aliases.length ? `<div class="muted small">${esc(c.aliases.join(', '))}</div>` : ''}</td>
+          <td>${esc(c.name)}${badge(c)}${c.aliases && c.aliases.length ? `<div class="muted small">${esc(c.aliases.join(', '))}</div>` : ''}</td>
           <td><input data-char="${i}" data-f="bg" value="${esc(c.bg || '')}"></td>
           <td><select data-char="${i}" data-f="gender">${gOpts(c.gender)}</select></td>
           <td class="small">${esc(c.role || '')}</td>
           <td class="small">${c.pron ? esc(c.pron) + (c.pronFound ? ' ✓' : ' ?') : ''}</td></tr>`).join('')}
         </tbody></table>
-        <p class="muted small">✓ = намерено от автора в интернет. Сивите редове са открити по време на превода.</p>
+        <p class="muted small">✓ = намерено от автора в интернет · 📘 = от официалния превод · 📚 = от речника на поредицата · сивите редове са открити по време на превода.</p>
       </div>` : ''}
       <div class="danger-zone">
         <button id="btnRedo" class="btn ghost" ${running ? 'disabled' : ''}>↻ Преведи цялата книга наново</button>
@@ -180,14 +189,30 @@ const App = (() => {
     v.querySelectorAll('[data-char]').forEach((el) => el.addEventListener('change', async () => {
       const q = await Pipeline.load(id);
       const c = q.analysis.characters[el.dataset.char];
-      c[el.dataset.f] = el.value; delete c.auto;
-      await DB.putProject(q); UI.toast('Запазено');
+      c[el.dataset.f] = el.value; delete c.auto; c.userSet = true;
+      if (q.series) Series.upsert(q.series, [{ kind: 'c', name: c.name, aliases: c.aliases || [], bg: c.bg, gender: c.gender, role: c.role, src: 'user' }], true);
+      await DB.putProject(q); UI.toast(q.series ? 'Запазено и в речника на поредицата' : 'Запазено');
     }));
     v.querySelectorAll('[data-term]').forEach((el) => el.addEventListener('change', async () => {
       const q = await Pipeline.load(id);
-      q.analysis.terms[el.dataset.term].bg = el.value;
-      await DB.putProject(q); UI.toast('Запазено');
+      const t = q.analysis.terms[el.dataset.term];
+      t.bg = el.value; t.userSet = true;
+      if (q.series) Series.upsert(q.series, [{ kind: 't', name: t.en, bg: t.bg, note: t.note, src: 'user' }], true);
+      await DB.putProject(q); UI.toast(q.series ? 'Запазено и в речника на поредицата' : 'Запазено');
     }));
+    on('#btnSeries', async () => {
+      const name = $('#seriesName', v).value.trim();
+      const q = await Pipeline.load(id);
+      if (!name) { delete q.series; await DB.putProject(q); return renderProject(id); }
+      const existing = Series.list().find((s) => Series.norm(s.name) === Series.norm(name));
+      q.series = existing ? existing.key : Series.ensure(name, q.meta.author);
+      await Series.pull();
+      if (q.analysis) { Series.applyTo(q); Series.collectFrom(q); }
+      Series.addBook(q.series, q.meta.title);
+      await DB.putProject(q);
+      UI.toast('Книгата е свързана с поредицата');
+      renderProject(id);
+    });
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
     if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
     if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
@@ -252,7 +277,17 @@ const App = (() => {
           <select id="sFallback"><option>${esc(s.fallbackModel)}</option></select></label>
       </div>
       <div class="panel">
-        <h3>3. Подробности</h3>
+        <h3>3. Обща библиотека с поредици</h3>
+        <p class="small">Речниците на поредиците (герои, същества, места, термини) се пазят онлайн и са общи за всички, които въведат <b>един и същ код</b>. Измислете си код, който знаете само вие (като парола), и го въведете на всички устройства.</p>
+        <label class="field">Код на библиотеката <input id="sSpace" type="password" value="${esc(s.space || '')}" placeholder="напр. дълга-тайна-фраза" autocomplete="off"></label>
+        <details class="small"><summary>Онлайн база (за напреднали)</summary>
+          <label class="field">Supabase URL <input id="sCloudUrl" value="${esc(s.cloudUrl || '')}" placeholder="${esc((window.BT_CONFIG || {}).supabaseUrl || 'https://xxxx.supabase.co')}"></label>
+          <label class="field">Supabase ключ (publishable/anon) <input id="sCloudKey" value="${esc(s.cloudKey || '')}" placeholder="${(window.BT_CONFIG || {}).supabaseKey ? 'вграден в сайта' : 'sb_publishable_…'}"></label>
+        </details>
+        <button class="btn" id="sSync">Запази и синхронизирай</button> <span id="sSyncMsg" class="small"></span>
+      </div>
+      <div class="panel">
+        <h3>4. Подробности</h3>
         <label class="field">Думи в едно парче <input id="sChunk" type="number" min="500" max="8000" step="250" value="${s.chunkWords}"> <span class="muted small">по-големи парчета = по-малко заявки към безплатния лимит; по-малки = по-сигурно</span></label>
         <label class="field">Пауза между заявките (сек.) <input id="sDelay" type="number" min="1" max="60" value="${s.delay}"></label>
         <label class="row-check"><input type="checkbox" id="sSearch" ${s.searchNames ? 'checked' : ''}> Търси в интернет как авторът произнася имената</label>
@@ -289,6 +324,16 @@ const App = (() => {
     };
     $('#sTest', v).addEventListener('click', async () => { save(); await test(); });
     $('#sSave', v).addEventListener('click', () => { save(); UI.toast('Запазено'); });
+    $('#sSync', v).addEventListener('click', async () => {
+      Settings.set({ space: $('#sSpace', v).value.trim(), cloudUrl: $('#sCloudUrl', v).value.trim(), cloudKey: $('#sCloudKey', v).value.trim() });
+      const m = $('#sSyncMsg', v);
+      if (!Series.cloudOn()) { m.innerHTML = '<span class="warn">Липсва код или онлайн база — речниците остават само на това устройство.</span>'; return; }
+      m.textContent = 'Синхронизирам…';
+      for (const s2 of Series.list()) Series.push(s2.key);
+      await Series.pull();
+      const st = Series.syncState();
+      m.innerHTML = st.ok ? `<span class="ok">✓ ${esc(st.msg)} · ${Series.list().length} поредици</span>` : `<span class="warn">✕ ${esc(st.msg)}</span>`;
+    });
     v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', save));
     if (s.key) test();
   }
@@ -314,6 +359,7 @@ const App = (() => {
       } else if (!view || view === 'library') renderLibrary();
     });
     route();
+    Series.pull(); // последните речници от общата библиотека
   }
 
   return { init, download, renderProject };

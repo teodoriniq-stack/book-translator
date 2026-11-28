@@ -110,7 +110,7 @@ const Editor = (() => {
       <p>Смени „<b>${esc(d.old)}</b>“ с „<b>${esc(d.neu)}</b>“.${count ? ` В книгата има още <b>${count}</b> ${count === 1 ? 'място' : 'места'} с „${esc(d.old)}“.` : ''}</p>
       <label class="row-check"><input type="checkbox" name="remember" checked> Запомни: в бъдещите преводи ползвай „${esc(d.neu)}“ вместо „${esc(d.old)}“</label>
       <div class="modal-actions"><button class="btn" data-v="here">Само тук</button>${count ? '<button class="btn primary" data-v="all">Замени навсякъде</button>' : '<button class="btn primary" data-v="here">Добре</button>'}</div>`);
-    if (r.inputs.remember) { p.prefs = (p.prefs || []).filter((x) => x.avoid !== d.old); p.prefs.push({ avoid: d.old, prefer: d.neu }); Glossary.addPref(d.old, d.neu); }
+    if (r.inputs.remember) { p.prefs = (p.prefs || []).filter((x) => x.avoid !== d.old); p.prefs.push({ avoid: d.old, prefer: d.neu }); if (p.series) Series.addPref(p.series, d.old, d.neu); else Glossary.addPref(d.old, d.neu); }
     if (r.v === 'all') {
       for (const x of others) x.tr = x.tr.split(Book.MARK_RE).map((part, i) => (i % 2 ? part : part.replace(re, d.neu))).join('');
       UI.toast(`Заменено на ${count} места`);
