@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Книжен преводач</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#library">📖 Книжен преводач</a>
+    <nav>
+      <a href="#library" data-nav="library">Библиотека</a>
+      <a href="#glossary" data-nav="glossary">Моят речник</a>
+      <a href="#settings" data-nav="settings">Настройки</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="view-library" class="view">
+      <div id="keyWarning" class="notice hidden">За да превеждаш, първо въведи своя <b>безплатен</b> Gemini ключ в <a href="#settings">Настройки</a> (отнема 1 минута).</div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileInput" accept=".epub,.txt" hidden>
+        <div class="drop-icon">⬆</div>
+        <div><strong>Пусни книга тук</strong> или кликни, за да я избереш</div>
+        <small>EPUB или TXT — цялата книга наведнъж</small>
+      </label>
+      <h2>Моите книги</h2>
+      <div id="projectList" class="projects"></div>
+    </section>
+
+    <section id="view-project" class="view hidden"></section>
+
+    <section id="view-editor" class="view hidden">
+      <aside id="chapterList" class="chapters"></aside>
+      <div id="editorMain" class="editor-main"></div>
+      <aside id="dictPanel" class="dict hidden"></aside>
+    </section>
+
+    <section id="view-glossary" class="view hidden"></section>
+    <section id="view-settings" class="view hidden"></section>
+  </main>
+
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+  <button id="lookupBtn" class="lookup-btn hidden">🔍 Речник</button>
+  <div id="toast" class="toast"></div>
+
+  <script src="js/db.js"></script>
+  <script src="js/glossary.js"></script>
+  <script src="js/book.js"></script>
+  <script src="js/punct.js"></script>
+  <script src="js/gemini.js"></script>
+  <script src="js/prompts.js"></script>
+  <script src="js/pipeline.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

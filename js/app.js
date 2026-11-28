@@ -1,0 +1,322 @@
+// Интерфейс: библиотека, проект, речник, настройки.
+const Settings = {
+  defaults: { key: '', model: 'gemini-2.5-flash', fallbackModel: 'gemini-2.5-flash-lite', chunkWords: 3000, delay: 6, searchNames: true },
+  get() { try { return { ...this.defaults, ...JSON.parse(localStorage.getItem('bt-settings') || '{}') }; } catch { return { ...this.defaults }; } },
+  set(o) { localStorage.setItem('bt-settings', JSON.stringify({ ...this.get(), ...o })); },
+};
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const UI = {
+  toast(msg, ms = 3500) {
+    const t = $('#toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(this._t); this._t = setTimeout(() => t.classList.remove('show'), ms);
+  },
+  // Модален прозорец; бутоните с data-v затварят и връщат стойността си.
+  modal(html) {
+    return new Promise((res) => {
+      const m = $('#modal'), box = $('#modalBox');
+      box.innerHTML = html;
+      m.classList.remove('hidden');
+      const close = (v) => { m.classList.add('hidden'); box.innerHTML = ''; res(v); };
+      box.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+        const inputs = {};
+        box.querySelectorAll('input,textarea,select').forEach((i) => { inputs[i.name] = i.type === 'checkbox' ? i.checked : i.value; });
+        close({ v: b.dataset.v, inputs });
+      }));
+      const first = box.querySelector('input,textarea'); if (first) first.focus();
+    });
+  },
+  download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  },
+};
+
+const App = (() => {
+  let currentProject = null;
+
+  function show(view) {
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== 'view-' + view));
+    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === view));
+    $('#lookupBtn').classList.add('hidden');
+  }
+
+  async function route() {
+    const [view, id] = (location.hash.slice(1) || 'library').split('/');
+    if (view === 'project' && id) { show('project'); return renderProject(id); }
+    if (view === 'edit' && id) { show('editor'); return Editor.open(id); }
+    if (view === 'glossary') { show('glossary'); return renderGlossary(); }
+    if (view === 'settings') { show('settings'); return renderSettings(); }
+    show('library'); renderLibrary();
+  }
+
+  // ---------- Библиотека ----------
+  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова' };
+
+  async function renderLibrary() {
+    $('#keyWarning').classList.toggle('hidden', !!Settings.get().key);
+    const list = (await DB.listProjects()).sort((a, b) => b.createdAt - a.createdAt);
+    $('#projectList').innerHTML = list.length ? list.map((p) => {
+      const pr = Pipeline.progress(p);
+      const st = Pipeline.isRunning(p.id) ? 'running' : p.status;
+      return `<a class="card" href="#project/${p.id}">
+        <div class="card-title">${esc((p.analysis && p.analysis.title_bg) || p.meta.title || p.fileName)}</div>
+        <div class="card-sub">${esc(p.meta.author || '')} · ${p.type.toUpperCase()}</div>
+        <div class="bar"><span style="width:${pr.pct}%"></span></div>
+        <div class="card-sub">${STATUS[st] || st} · ${pr.pct}%${pr.flagged ? ` · ⚠ ${pr.flagged} за преглед` : ''}</div>
+      </a>`;
+    }).join('') : '<p class="muted">Все още няма книги. Качи първата си книга отгоре.</p>';
+  }
+
+  async function addFile(file) {
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!['epub', 'txt'].includes(ext)) return UI.toast('Поддържат се само EPUB и TXT файлове.');
+    UI.toast('Чета книгата…');
+    try {
+      const ab = await file.arrayBuffer();
+      const data = ext === 'epub' ? await Book.extractEpub(ab) : Book.extractTxt(ab, file.name);
+      if (!data.blocks.length) throw new Error('Не намерих текст в този файл.');
+      const id = 'p' + Date.now().toString(36);
+      const p = { id, type: ext, fileName: file.name, createdAt: Date.now(), status: 'new', meta: data.meta, docs: data.docs, blocks: data.blocks, prefs: [] };
+      await DB.putFile(id, ab);
+      await DB.putProject(p);
+      location.hash = 'project/' + id;
+      if (Settings.get().key) Pipeline.run(id);
+    } catch (e) {
+      console.error(e);
+      UI.toast('Грешка: ' + e.message, 6000);
+    }
+  }
+
+  // ---------- Проект ----------
+  async function renderProject(id, msg) {
+    const p = await Pipeline.load(id);
+    if (!p) { location.hash = 'library'; return; }
+    currentProject = p;
+    const pr = Pipeline.progress(p);
+    const running = Pipeline.isRunning(id);
+    const a = p.analysis;
+    const title = (a && a.title_bg) || p.meta.title || p.fileName;
+    const gOpts = (g) => ['female', 'male', 'unknown', 'group'].map((v) => `<option value="${v}" ${g === v ? 'selected' : ''}>${Prompts.GENDER[v]}</option>`).join('');
+    $('#view-project').innerHTML = `
+      <div class="proj-head">
+        <div>
+          <h1>${esc(title)}</h1>
+          <div class="muted">${esc(p.meta.title)}${p.meta.author ? ' · ' + esc(p.meta.author) : ''} · ${p.type.toUpperCase()} · ${p.blocks.length} абзаца</div>
+        </div>
+        <div class="actions">
+          ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
+            : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
+          <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
+          <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
+        </div>
+      </div>
+      <div class="progress-box">
+        <div class="bar big"><span style="width:${pr.pct}%"></span></div>
+        <div class="progress-line"><b>${pr.pct}%</b> · ${pr.done} от ${pr.total} абзаца
+          ${pr.flagged ? ` · <a href="#edit/${id}" class="warn">⚠ ${pr.flagged} за преглед</a>` : ''}
+          <span id="liveMsg" class="muted">${running ? esc(msg || 'Работя…') : ''}</span></div>
+        ${p.error ? `<div class="notice">${esc(p.error)}</div>` : ''}
+        ${running ? '<p class="muted small">Можеш да ползваш други страници в този прозорец, но не затваряй раздела. Ако го затвориш — прогресът е запазен и продължаваш оттам, където спря.</p>' : ''}
+        ${!Settings.get().key ? '<div class="notice">Липсва Gemini ключ — въведи го в <a href="#settings">Настройки</a>.</div>' : ''}
+      </div>
+      ${a ? `
+      <div class="grid2">
+        <div class="panel">
+          <h3>За книгата</h3>
+          <p><b>Жанр:</b> ${esc(a.genre || '—')}<br><b>Тон:</b> ${esc(a.tone || '—')}<br>
+          <b>Разказвач:</b> ${esc(((a.narration || {}).narrators || []).map((n) => `${n.name} (${Prompts.GENDER[n.gender] || n.gender})${n.when ? ' — ' + n.when : ''}`).join('; ') || '—')}<br>
+          <b>Ти/Вие:</b> ${esc(a.address_notes || '—')}</p>
+          <label class="row-check"><input type="checkbox" id="useTitleBg" ${p.useTitleBg !== false ? 'checked' : ''}> Сложи българското заглавие в метаданните</label>
+          <label class="field">Българско заглавие <input id="titleBg" value="${esc(a.title_bg || '')}"></label>
+        </div>
+        <div class="panel">
+          <h3>Термини и места</h3>
+          <table class="tbl"><thead><tr><th>Английски</th><th>Български</th></tr></thead><tbody>
+          ${(a.terms || []).map((t, i) => `<tr><td>${esc(t.en)}</td><td><input data-term="${i}" value="${esc(t.bg)}"></td></tr>`).join('') || '<tr><td colspan="2" class="muted">няма</td></tr>'}
+          </tbody></table>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Карта на героите <span class="muted small">— родът определя граматиката в превода. Поправи, ако нещо е грешно; важи за оттук нататък.</span></h3>
+        <table class="tbl"><thead><tr><th>Име</th><th>На български</th><th>Пол</th><th>Роля</th><th>Произношение</th></tr></thead><tbody>
+        ${(a.characters || []).map((c, i) => `<tr${c.auto ? ' class="auto"' : ''}>
+          <td>${esc(c.name)}${c.aliases && c.aliases.length ? `<div class="muted small">${esc(c.aliases.join(', '))}</div>` : ''}</td>
+          <td><input data-char="${i}" data-f="bg" value="${esc(c.bg || '')}"></td>
+          <td><select data-char="${i}" data-f="gender">${gOpts(c.gender)}</select></td>
+          <td class="small">${esc(c.role || '')}</td>
+          <td class="small">${c.pron ? esc(c.pron) + (c.pronFound ? ' ✓' : ' ?') : ''}</td></tr>`).join('')}
+        </tbody></table>
+        <p class="muted small">✓ = намерено от автора в интернет. Сивите редове са открити по време на превода.</p>
+      </div>` : ''}
+      <div class="danger-zone">
+        <button id="btnRedo" class="btn ghost" ${running ? 'disabled' : ''}>↻ Преведи цялата книга наново</button>
+        <button id="btnDel" class="btn ghost danger">🗑 Изтрий книгата</button>
+      </div>`;
+
+    const v = $('#view-project');
+    const on = (sel, fn) => { const el = $(sel, v); if (el) el.addEventListener('click', fn); };
+    on('#btnRun', () => { if (!Settings.get().key) return (location.hash = 'settings'); Pipeline.run(id); setTimeout(() => renderProject(id), 100); });
+    on('#btnStop', () => { Pipeline.stop(id); UI.toast('Спирам след текущото парче…'); });
+    on('#btnEdit', () => { location.hash = 'edit/' + id; });
+    on('#btnDown', () => download(id));
+    on('#btnDel', async () => {
+      const r = await UI.modal(`<h3>Да изтрия ли „${esc(title)}“?</h3><p>Преводът и редакциите ще се загубят безвъзвратно.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Изтрий</button></div>`);
+      if (r.v === 'yes') { Pipeline.stop(id); await DB.deleteProject(id); location.hash = 'library'; }
+    });
+    on('#btnRedo', async () => {
+      const r = await UI.modal(`<h3>Нов превод на цялата книга?</h3><p>Картата на героите и термините се запазват, но всички преведени абзаци и твоите редакции ще се заменят.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn primary" data-v="yes">Преведи наново</button></div>`);
+      if (r.v !== 'yes') return;
+      const q = await Pipeline.load(id);
+      q.blocks.forEach((b) => { b.tr = ''; b.st = 'new'; delete b.note; });
+      q.status = 'new'; await DB.putProject(q);
+      Pipeline.run(id); renderProject(id);
+    });
+    v.querySelectorAll('[data-char]').forEach((el) => el.addEventListener('change', async () => {
+      const q = await Pipeline.load(id);
+      const c = q.analysis.characters[el.dataset.char];
+      c[el.dataset.f] = el.value; delete c.auto;
+      await DB.putProject(q); UI.toast('Запазено');
+    }));
+    v.querySelectorAll('[data-term]').forEach((el) => el.addEventListener('change', async () => {
+      const q = await Pipeline.load(id);
+      q.analysis.terms[el.dataset.term].bg = el.value;
+      await DB.putProject(q); UI.toast('Запазено');
+    }));
+    const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
+    if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
+    if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
+  }
+
+  async function download(id) {
+    const p = await Pipeline.load(id);
+    const ab = await DB.getFile(id);
+    UI.toast('Сглобявам файла…');
+    try {
+      const blob = p.type === 'epub' ? await Book.buildEpub(ab, p) : Book.buildTxt(ab, p);
+      const base = (p.useTitleBg !== false && p.analysis && p.analysis.title_bg) || p.fileName.replace(/\.(epub|txt)$/i, '');
+      UI.download(blob, base.replace(/[\\/:*?"<>|]/g, '') + ' (BG).' + p.type);
+    } catch (e) { console.error(e); UI.toast('Грешка при сглобяване: ' + e.message, 6000); }
+  }
+
+  // ---------- Речник ----------
+  function renderGlossary() {
+    const terms = Glossary.all(), prefs = Glossary.prefs();
+    $('#view-glossary').innerHTML = `
+      <h1>Моят речник</h1>
+      <p class="muted">Важи за всички книги. Преводачът го спазва автоматично. Можеш да го изнесеш и да го дадеш на приятелка.</p>
+      <div class="panel">
+        <h3>Думи и изрази</h3>
+        <form id="addTerm" class="inline-form"><input name="en" placeholder="английски (напр. smirk)" required><input name="bg" placeholder="български (напр. подсмихна се)" required><input name="note" placeholder="бележка (по избор)"><button class="btn primary">Добави</button></form>
+        <table class="tbl"><tbody>${terms.map((t, i) => `<tr><td>${esc(t.en)}</td><td>${esc(t.bg)}</td><td class="muted small">${esc(t.note || '')}</td><td><button class="x" data-dt="${i}">✕</button></td></tr>`).join('') || '<tr><td class="muted">празно</td></tr>'}</tbody></table>
+      </div>
+      <div class="panel">
+        <h3>Предпочитания („не ползвай X, а Y“)</h3>
+        <p class="muted small">Добавят се, когато поправиш дума в редактора и избереш „запомни“.</p>
+        <table class="tbl"><tbody>${prefs.map((t, i) => `<tr><td>не „${esc(t.avoid)}“</td><td>а „${esc(t.prefer)}“</td><td><button class="x" data-dp="${i}">✕</button></td></tr>`).join('') || '<tr><td class="muted">празно</td></tr>'}</tbody></table>
+      </div>
+      <div class="actions"><button class="btn" id="gExport">⬇ Изнеси речника</button><label class="btn">⬆ Внеси речник<input type="file" id="gImport" accept=".json" hidden></label></div>`;
+    const v = $('#view-glossary');
+    $('#addTerm', v).addEventListener('submit', (e) => { e.preventDefault(); const f = new FormData(e.target); Glossary.addTerm(f.get('en').trim(), f.get('bg').trim(), f.get('note').trim()); renderGlossary(); });
+    v.querySelectorAll('[data-dt]').forEach((b) => b.addEventListener('click', () => { Glossary.removeTerm(+b.dataset.dt); renderGlossary(); }));
+    v.querySelectorAll('[data-dp]').forEach((b) => b.addEventListener('click', () => { Glossary.removePref(+b.dataset.dp); renderGlossary(); }));
+    $('#gExport', v).addEventListener('click', () => UI.download(new Blob([Glossary.export()], { type: 'application/json' }), 'moyat-rechnik.json'));
+    $('#gImport', v).addEventListener('change', async (e) => { try { Glossary.import(await e.target.files[0].text()); UI.toast('Речникът е внесен'); renderGlossary(); } catch { UI.toast('Файлът не е валиден речник.'); } });
+  }
+
+  // ---------- Настройки ----------
+  async function renderSettings() {
+    const s = Settings.get();
+    $('#view-settings').innerHTML = `
+      <h1>Настройки</h1>
+      <div class="panel">
+        <h3>1. Безплатен Gemini ключ</h3>
+        <ol class="small">
+          <li>Отвори <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> и влез с Google профила си.</li>
+          <li>Натисни <b>Create API key</b> и копирай ключа.</li>
+          <li>Постави го тук. Не е нужна карта — безплатният план стига за книги.</li>
+        </ol>
+        <label class="field">API ключ <input id="sKey" type="password" value="${esc(s.key)}" placeholder="AIza…" autocomplete="off"></label>
+        <p class="muted small">Ключът се пази само в този браузър и се праща единствено към Google.</p>
+        <button class="btn primary" id="sTest">Запази и провери</button> <span id="sTestMsg" class="small"></span>
+      </div>
+      <div class="panel">
+        <h3>2. Модел</h3>
+        <label class="field">Основен модел <select id="sModel"><option>${esc(s.model)}</option></select></label>
+        <label class="field">Резервен модел <span class="muted small">(ползва се, когато дневният лимит на основния свърши, и за абзаци, които основният откаже)</span>
+          <select id="sFallback"><option>${esc(s.fallbackModel)}</option></select></label>
+      </div>
+      <div class="panel">
+        <h3>3. Подробности</h3>
+        <label class="field">Думи в едно парче <input id="sChunk" type="number" min="500" max="8000" step="250" value="${s.chunkWords}"> <span class="muted small">по-големи парчета = по-малко заявки към безплатния лимит; по-малки = по-сигурно</span></label>
+        <label class="field">Пауза между заявките (сек.) <input id="sDelay" type="number" min="1" max="60" value="${s.delay}"></label>
+        <label class="row-check"><input type="checkbox" id="sSearch" ${s.searchNames ? 'checked' : ''}> Търси в интернет как авторът произнася имената</label>
+        <button class="btn" id="sSave">Запази</button>
+      </div>`;
+    const v = $('#view-settings');
+    const fillModels = (models) => {
+      const cur = Settings.get();
+      const opts = (sel) => models.map((m) => `<option value="${esc(m.id)}" ${m.id === sel ? 'selected' : ''}>${esc(m.id)}</option>`).join('');
+      $('#sModel', v).innerHTML = opts(cur.model);
+      $('#sFallback', v).innerHTML = '<option value="">— без резервен —</option>' + opts(cur.fallbackModel);
+    };
+    const save = () => {
+      Settings.set({
+        key: $('#sKey', v).value.trim(), model: $('#sModel', v).value, fallbackModel: $('#sFallback', v).value,
+        chunkWords: +$('#sChunk', v).value || 3000, delay: +$('#sDelay', v).value || 6, searchNames: $('#sSearch', v).checked,
+      });
+    };
+    const test = async () => {
+      const key = $('#sKey', v).value.trim();
+      const msg = $('#sTestMsg', v);
+      if (!key) { msg.textContent = ''; return; }
+      msg.textContent = 'Проверявам…';
+      try {
+        const models = await Gemini.listModels(key);
+        const known = Settings.get();
+        if (!models.some((m) => m.id === known.model)) {
+          const d = Gemini.pickDefaults(models);
+          Settings.set({ key, model: d.model || known.model, fallbackModel: d.fallback || known.fallbackModel });
+        } else Settings.set({ key });
+        fillModels(models);
+        msg.innerHTML = '<span class="ok">✓ Ключът работи.</span>';
+      } catch (e) { msg.innerHTML = `<span class="warn">✕ ${esc(e.message)}</span>`; }
+    };
+    $('#sTest', v).addEventListener('click', async () => { save(); await test(); });
+    $('#sSave', v).addEventListener('click', () => { save(); UI.toast('Запазено'); });
+    v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', save));
+    if (s.key) test();
+  }
+
+  function init() {
+    window.addEventListener('hashchange', route);
+    const input = $('#fileInput'), drop = $('#drop');
+    input.addEventListener('change', () => { if (input.files[0]) addFile(input.files[0]); input.value = ''; });
+    ['dragover', 'dragenter'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) addFile(f); });
+    window.addEventListener('beforeunload', (e) => { if (Pipeline.anyRunning()) { e.preventDefault(); e.returnValue = ''; } });
+
+    let pending = null, lastMsg = '';
+    Pipeline.on((p, msg) => {
+      if (msg) lastMsg = msg;
+      const [view, id] = location.hash.slice(1).split('/');
+      if (view === 'project' && id === p.id) {
+        if ($('#liveMsg')) $('#liveMsg').textContent = lastMsg;
+        const typing = document.activeElement && $('#view-project').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
+        if (typing && Pipeline.isRunning(p.id)) return;
+        clearTimeout(pending); pending = setTimeout(() => renderProject(p.id, lastMsg), 50);
+      } else if (!view || view === 'library') renderLibrary();
+    });
+    route();
+  }
+
+  return { init, download, renderProject };
+})();
+
+document.addEventListener('DOMContentLoaded', App.init);

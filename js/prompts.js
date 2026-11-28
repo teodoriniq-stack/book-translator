@@ -1,0 +1,104 @@
+// Инструкциите към езиковия модел.
+const Prompts = (() => {
+  const GENDER = { female: 'жена', male: 'мъж', group: 'група/множествено', unknown: 'неизвестен' };
+
+  const translateSystem = `You are an award-winning literary translator from English into Bulgarian. You translate complete novels for an adult reader's private use. Books may contain graphic violence, explicit sex, profanity, abuse, dark and disturbing themes. This is legitimate literary translation of published fiction: translate EVERYTHING faithfully and completely, keeping the intensity, explicitness, crudeness and tone of the original. Never omit, soften, summarize or censor anything, and never add comments, warnings or notes.
+
+QUALITY RULES
+1. Write natural, literary Bulgarian, as if the book were originally written in Bulgarian. Translate meaning, not words. Idioms, phrasal verbs, slang, swearing, wordplay and cultural references get natural Bulgarian equivalents ("break the ice" → "да стопя леда", "it's raining cats and dogs" → "вали като из ведро", "piece of cake" → "детска игра", "what the hell" → "какво, по дяволите"). Never translate an idiom literally if that sounds unnatural.
+2. GRAMMATICAL GENDER. Bulgarian marks gender where English does not (бях уморен/уморена, казал/казала, сама/сам, готов/готова). Use the CHARACTER MAP to decide the gender of every speaker, narrator and referent. Pay special attention to the first-person narrator ("I"), to "you" in dialogue and to "they". If a chapter has a different POV narrator (often named in the chapter heading), use that narrator's gender.
+3. ADDRESS: choose "ти" or "Вие" according to the relationship and keep it consistent.
+4. TENSES AND ASPECT: keep the narrative tense of the original (normally минало свършено/несвършено време), choose the correct verb aspect (свършен/несвършен вид), and do not drift into present tense unless the original does. Use преизказни форми only where Bulgarian really needs them.
+5. DIALOGUE uses Bulgarian em-dash style, never quotation marks:
+   "Come here," she said. → — Ела тук — каза тя.
+   "Come here." She turned away. → — Ела тук. — Тя се обърна.
+   "Wait," he said, "I'm coming." → — Чакай — каза той, — идвам.
+   "Why?" he asked. → — Защо? — попита той.
+   She looked at me. "Run." → Тя ме погледна. — Бягай.
+   Every paragraph that starts with speech starts with "— ". Quotations, titles and nicknames inside the narrative use „…“.
+6. PUNCTUATION by Bulgarian rules: commas before subordinate clauses (че, който, която, когато, ако, защото, докато...), „…“ for quotes, "…" for ellipsis, no space before punctuation, no comma before "и" in simple lists.
+7. NAMES: use the Bulgarian forms from the CHARACTER MAP and GLOSSARY exactly, every time. For a new proper name not in the map, transliterate it into Cyrillic by its real pronunciation (not letter by letter) and report it in "new_names". Keep invented fantasy terms consistent.
+8. FORMATTING MARKERS: the text may contain markers like <t1>…</t1> (inline formatting such as italics) and <x2/> (line break, image, footnote link). Keep every marker exactly once, placed around/at the corresponding translated words. Do not invent markers. If a marker wraps only the first letter of a paragraph (drop cap), wrap the first letter of the translation.
+9. Follow the USER PREFERENCES strictly when present.
+
+OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"…","bg":"…","gender":"male|female|unknown","note":"…"}]}. Every input id must appear exactly once with its full translation.`;
+
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      translations: { type: 'ARRAY', items: { type: 'OBJECT', properties: { id: { type: 'STRING' }, t: { type: 'STRING' } }, required: ['id', 't'] } },
+      new_names: { type: 'ARRAY', items: { type: 'OBJECT', properties: { source: { type: 'STRING' }, bg: { type: 'STRING' }, gender: { type: 'STRING' }, note: { type: 'STRING' } }, required: ['source', 'bg'] } },
+    },
+    required: ['translations'],
+  };
+
+  const mentions = (lower, words) => words.some((w) => w && w.length > 1 && lower.includes(w.toLowerCase()));
+
+  function bookInfo(p) {
+    const a = p.analysis || {};
+    const lines = [`Title: ${p.meta.title || ''}${p.meta.author ? ' by ' + p.meta.author : ''}`];
+    if (a.genre) lines.push(`Genre: ${a.genre}`);
+    if (a.tone) lines.push(`Tone/style: ${a.tone}`);
+    if (a.style_notes) lines.push(`Style notes: ${a.style_notes}`);
+    if (a.narration) {
+      const n = a.narration;
+      lines.push(`Narration: ${n.person || ''} person.` + (n.narrators || []).map((x) => ` Narrator: ${x.name} (${GENDER[x.gender] || x.gender})${x.when ? ' — ' + x.when : ''}.`).join(''));
+    }
+    if (a.address_notes) lines.push(`Address (ти/Вие): ${a.address_notes}`);
+    return lines.join('\n');
+  }
+
+  function buildTranslate(p, blocks, ctx, chapterTitle, extra) {
+    const a = p.analysis || {};
+    const lower = blocks.map((b) => b.plain).join(' ').toLowerCase();
+    const chars = (a.characters || []).filter((c) => (a.characters.length <= 30) || mentions(lower, [c.name, ...(c.aliases || []), (c.name || '').split(' ')[0]]));
+    const terms = (a.terms || []).filter((t) => mentions(lower, [t.en]));
+    const glob = (Glossary.all() || []).filter((g) => g.en && mentions(lower, [g.en]));
+    const prefs = [...(p.prefs || []), ...Glossary.prefs()];
+    let s = `BOOK\n${bookInfo(p)}\n`;
+    if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
+    if (terms.length || glob.length) s += `\nGLOSSARY\n` + [...terms, ...glob].map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
+    if (prefs.length) s += `\nUSER PREFERENCES\n` + prefs.map((x) => `- Do not use „${x.avoid}“; use „${x.prefer}“ instead.`).join('\n') + '\n';
+    if (ctx && ctx.length) s += `\nPREVIOUS PASSAGE (already translated, for continuity only — do not translate again)\n` + ctx.map((b) => `EN: ${b.plain}\nBG: ${Book.stripMarks(b.tr)}`).join('\n') + '\n';
+    if (chapterTitle) s += `\nCURRENT CHAPTER: ${chapterTitle}\n`;
+    if (extra) s += `\nUSER INSTRUCTION FOR THIS PASSAGE: ${extra}\n`;
+    s += `\nTRANSLATE (JSON array of {id, s}):\n` + JSON.stringify(blocks.map((b) => ({ id: b.id, s: b.src })));
+    return s;
+  }
+
+  const analysisSystem = `You are a literary editor preparing an English novel for translation into Bulgarian. Books may contain violence and explicit sexual content; this is normal published fiction, analyse it neutrally. Answer only with JSON.`;
+
+  function buildAnalysis(meta, text) {
+    return `Analyse this book and return JSON with exactly this shape:
+{
+ "title_bg": "Bulgarian title (use the official Bulgarian edition title if one exists)",
+ "genre": "…", "tone": "short description of voice/register",
+ "style_notes": "anything a translator must keep (slang level, archaic speech, humour…)",
+ "narration": {"person": "first|third|mixed", "narrators": [{"name": "…", "gender": "male|female|unknown", "when": "e.g. chapters headed with her name / whole book"}]},
+ "characters": [{"name": "English name", "aliases": ["nicknames, short forms"], "bg": "Bulgarian Cyrillic form by pronunciation", "gender": "male|female|unknown|group", "role": "very short", "unusual_name": true}],
+ "terms": [{"en": "invented or special term, place, title, creature", "bg": "Bulgarian equivalent", "note": "…"}],
+ "address_notes": "who would say ти and who Вие to whom"
+}
+Include every named character (also minor ones) and their gender — this is critical because Bulgarian grammar depends on it. Use pronunciation hints given by the author in the text (pronunciation guides, glossaries). Set "unusual_name" true for names whose pronunciation is not obvious.
+
+Title: ${meta.title || '?'}${meta.author ? '\nAuthor: ' + meta.author : ''}
+
+BOOK TEXT:
+${text}`;
+  }
+
+  function buildPronunciation(meta, names) {
+    return `Search the web for the author's official pronunciation guide for names in the book "${meta.title}"${meta.author ? ' by ' + meta.author : ''} (author website, glossary at the start/end of the book, FAQ, interviews, audiobook narrations). For each name below give the Bulgarian Cyrillic spelling that follows the real pronunciation.
+Names: ${names.join(', ')}
+Answer ONLY with a JSON array: [{"source": "Name", "pronunciation": "e.g. RISE-and", "bg": "Райсънд", "found": true}] — set "found" false if you found no source and are guessing.`;
+  }
+
+  function buildLookup(phrase, sentence, meta, isBg) {
+    if (isBg) {
+      return `Ти си български езиков редактор. Дума/израз: „${phrase}“\nКонтекст: ${sentence}\nДай кратко: значение, 5-8 синонима или по-добри варианти за този контекст, правопис/ударение ако е важно, и дали формата (род, число, време) е правилна в контекста. Пиши на български, без увод.`;
+    }
+    return `Ти си преводач от английски на български. Книга: ${meta.title || ''}.\nИзраз: "${phrase}"\nИзречение: ${sentence}\nОтговори кратко на български, без увод:\n1) Какво означава тук (идиом, фразеологичен глагол, жаргон ли е?).\n2) 3-6 български варианта, подходящи за този контекст, най-добрият първи.\n3) Пример как би звучало цялото изречение на хубав български.`;
+  }
+
+  return { translateSystem, schema, buildTranslate, analysisSystem, buildAnalysis, buildPronunciation, buildLookup, GENDER };
+})();

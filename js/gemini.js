@@ -1,0 +1,110 @@
+// Връзка с Gemini API (безплатния ключ от Google AI Studio).
+const Gemini = (() => {
+  const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+  const SAFETY = ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT']
+    .map((category) => ({ category, threshold: 'BLOCK_NONE' }));
+  const BLOCK_REASONS = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_SAFETY']);
+
+  class QuotaError extends Error { constructor(msg, daily, retryMs) { super(msg); this.daily = daily; this.retryMs = retryMs; } }
+  class BlockedError extends Error {}
+  class TooLongError extends Error {}
+
+  const exhausted = new Map(); // модел -> кога е изчерпан дневният лимит
+  const isExhausted = (m) => { const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
+
+  let lastCall = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function throttle(delaySec) {
+    const wait = lastCall + delaySec * 1000 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastCall = Date.now();
+  }
+
+  async function listModels(key) {
+    const r = await fetch(`${BASE}/models?pageSize=1000`, { headers: { 'x-goog-api-key': key } });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || `HTTP ${r.status}`);
+    return (j.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name)
+        && !/image|tts|audio|live|embedding|robotics|computer-use|vision/.test(m.name))
+      .map((m) => ({ id: m.name.replace(/^models\//, ''), label: m.displayName || m.name, out: m.outputTokenLimit }));
+  }
+
+  // най-новият "flash" модел (добро качество + щедър безплатен лимит)
+  function pickDefaults(models) {
+    const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+    const stable = (id) => !/exp|preview|latest|\d{3,}/.test(id);
+    const sort = (arr) => arr.sort((a, b) => ver(b.id) - ver(a.id) || stable(b.id) - stable(a.id));
+    const flash = sort(models.filter((m) => /flash/.test(m.id) && !/lite/.test(m.id)));
+    const lite = sort(models.filter((m) => /flash-lite/.test(m.id)));
+    return { model: flash[0] && flash[0].id, fallback: (lite[0] || flash[1] || {}).id };
+  }
+
+  function thinkingFor(model) {
+    if (/2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+    if (/gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
+    return null;
+  }
+
+  // Едно извикване. Връща {text, finish, blocked}.
+  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6 }) {
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      safetySettings: SAFETY,
+      generationConfig: { temperature, maxOutputTokens: maxTokens },
+    };
+    if (system) body.systemInstruction = { parts: [{ text: system }] };
+    if (json) { body.generationConfig.responseMimeType = 'application/json'; if (schema) body.generationConfig.responseSchema = schema; }
+    if (search) body.tools = [{ google_search: {} }];
+    const th = thinkingFor(model);
+    if (th) body.generationConfig.thinkingConfig = th;
+
+    let tries = 0;
+    for (;;) {
+      await throttle(delay);
+      let r, j;
+      try {
+        r = await fetch(`${BASE}/models/${model}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body),
+        });
+        j = await r.json().catch(() => ({}));
+      } catch (e) {
+        if (++tries > 5) throw new Error('Няма връзка с интернет или Gemini не отговаря.');
+        await sleep(5000 * tries); continue;
+      }
+      if (r.ok) {
+        const pf = j.promptFeedback && j.promptFeedback.blockReason;
+        const c = (j.candidates || [])[0];
+        const finish = c && c.finishReason;
+        const text = c && c.content && c.content.parts ? c.content.parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('') : '';
+        return { text, finish, blocked: !!pf || BLOCK_REASONS.has(finish) || (!c && !text) };
+      }
+      const msg = (j.error && j.error.message) || `HTTP ${r.status}`;
+      if (r.status === 400 && body.generationConfig.thinkingConfig && /think/i.test(msg)) { delete body.generationConfig.thinkingConfig; continue; }
+      if (r.status === 429) {
+        const details = (j.error && j.error.details) || [];
+        const daily = details.some((d) => (d.violations || []).some((v) => /PerDay/i.test(v.quotaId || ''))) || /per day|daily/i.test(msg);
+        if (daily) { exhausted.set(model, Date.now()); throw new QuotaError(`Дневният безплатен лимит за ${model} е изчерпан.`, true); }
+        const ri = details.find((d) => d.retryDelay);
+        const ms = ri ? parseFloat(ri.retryDelay) * 1000 + 1000 : 30000;
+        if (++tries > 8) throw new QuotaError('Gemini постоянно отказва заради лимит на заявките.', false);
+        await sleep(ms); continue;
+      }
+      if (r.status >= 500 && ++tries <= 6) { await sleep(8000 * tries); continue; }
+      if (r.status === 400 && /API key/i.test(msg)) throw new Error('Gemini ключът е невалиден. Провери го в Настройки.');
+      throw new Error(`Gemini: ${msg}`);
+    }
+  }
+
+  function parseJSON(text) {
+    let t = (text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+    try { return JSON.parse(t); } catch {}
+    const a = t.search(/[[{]/);
+    const b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
+    if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+    throw new SyntaxError('Неразбираем отговор');
+  }
+
+  return { listModels, pickDefaults, generate, parseJSON, isExhausted, QuotaError, BlockedError, TooLongError };
+})();
