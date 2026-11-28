@@ -133,3 +133,12 @@ main:has(#view-editor:not(.hidden)) { max-width: 1500px; }
 .add-row { margin-top: 10px; } .add-row select { padding: 7px; border: 1px solid var(--line); border-radius: 8px; }
 details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .ver { font: 11px var(--sans); color: var(--muted); }
+
+.review { border: 2px solid var(--accent); }
+.review .bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 12px; }
+.review .sep { color: var(--muted); margin: 0 4px; }
+.tbl.names td { vertical-align: middle; }
+.tbl.names .opt { display: flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+.tbl.names .nm-out { min-width: 140px; font-weight: 600; }
+.tag { font-size: 11px; background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 8px; }
+@media (max-width: 600px) { .tbl.names thead { display: none; } .tbl.names tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); } .tbl.names td { border: 0; padding: 2px; } }

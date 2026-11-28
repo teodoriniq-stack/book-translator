@@ -1,6 +1,6 @@
 // Интерфейс: библиотека, проект, речник, настройки.
 const Settings = {
-  defaults: { key: '', model: 'gemini-3.8-flash', fallbackModel: '', chunkWords: 3000, delay: 6, searchNames: true },
+  defaults: { key: '', model: 'gemini-3.8-flash', fallbackModel: '', chunkWords: 5000, delay: 6, searchNames: true },
   get() { try { return { ...this.defaults, ...JSON.parse(localStorage.getItem('bt-settings') || '{}') }; } catch { return { ...this.defaults }; } },
   set(o) { localStorage.setItem('bt-settings', JSON.stringify({ ...this.get(), ...o })); },
 };
@@ -57,7 +57,7 @@ const App = (() => {
   }
 
   // ---------- Библиотека ----------
-  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова' };
+  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената' };
 
   async function renderLibrary() {
     $('#keyWarning').classList.toggle('hidden', !!Settings.get().key);
@@ -154,7 +154,7 @@ const App = (() => {
         </div>
         <div class="actions">
           ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
-            : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
+            : p.status === 'review' ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
           <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
           <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
         </div>
@@ -175,6 +175,7 @@ const App = (() => {
         <button class="btn small" id="btnSeries">Свържи</button>
         ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
       </div>
+      ${p.status === 'review' && a ? nameReview(p) : ''}
       ${a ? `
       <div class="grid2">
         <div class="panel">
@@ -256,9 +257,74 @@ const App = (() => {
       UI.toast('Книгата е свързана с поредицата');
       renderProject(id);
     });
+    bindNameReview(p, id);
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
     if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
     if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
+  }
+
+  // ---------- Избор как да се пишат имената ----------
+  const isNick = (c) => !!(c.nickname || c.meaning_bg);
+  function nameReview(p) {
+    const chars = p.analysis.characters;
+    const ask = chars.map((c, i) => ({ c, i })).filter((x) => !x.c.fromSeries);
+    const known = chars.filter((c) => c.fromSeries);
+    const def = (c) => c.form || (isNick(c) && c.meaning_bg ? 'tr' : 'cyr');
+    const val = (c, f) => (f === 'lat' ? c.name : f === 'tr' ? c.meaning_bg : (c.bgCyr || c.bg || c.name));
+    const radio = (i, f, c, label) => `<label class="opt"><input type="radio" name="nm-${i}" value="${f}" ${def(c) === f ? 'checked' : ''}> ${esc(label)}</label>`;
+    const rows = ask.map(({ c, i }) => `<tr data-i="${i}" data-kind="${isNick(c) ? 'nick' : 'name'}">
+        <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.role, c.pron ? 'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
+        <td>${radio(i, 'cyr', c, c.bgCyr || c.bg || '?')}</td>
+        <td>${radio(i, 'lat', c, c.name)}</td>
+        <td>${c.meaning_bg ? radio(i, 'tr', c, c.meaning_bg) : '<span class="muted">—</span>'}</td>
+        <td><input class="nm-out" value="${esc(val(c, def(c)))}"></td></tr>`).join('');
+    return `<div class="panel review" id="nameReview">
+      <h3>✋ Как да се пишат имената?</h3>
+      <p class="small">Анализът е готов. Избери за всяко име как да изглежда в превода. Предложението вече е отбелязано и можеш да го поправиш в полето вдясно. После натисни <b>„Продължи превода“</b>.</p>
+      <div class="bulk small">
+        <span>Всички имена:</span> <button class="btn small" data-all="cyr" data-kind="name">на кирилица</button> <button class="btn small" data-all="lat" data-kind="name">на латиница</button>
+        <span class="sep">·</span>
+        <span>Всички прякори:</span> <button class="btn small" data-all="tr" data-kind="nick">преведени</button> <button class="btn small" data-all="cyr" data-kind="nick">на кирилица</button> <button class="btn small" data-all="lat" data-kind="nick">на латиница</button>
+      </div>
+      <table class="tbl names"><thead><tr><th>В оригинала</th><th>Кирилица</th><th>Латиница</th><th>Превод</th><th>В книгата ще е</th></tr></thead><tbody>${rows}</tbody></table>
+      ${known.length ? `<p class="small muted">📚 Вече решени от поредицата: ${known.map((c) => esc(c.bg)).join(', ')}</p>` : ''}
+      <div class="actions"><button id="btnNamesOk" class="btn primary">✓ Продължи превода</button></div>
+    </div>`;
+  }
+  function bindNameReview(p, id) {
+    const box = $('#nameReview');
+    if (!box) return;
+    const chars = p.analysis.characters;
+    const setRow = (tr, f) => {
+      const c = chars[tr.dataset.i];
+      const r = tr.querySelector(`input[value="${f}"]`);
+      if (!r) return;
+      r.checked = true;
+      tr.querySelector('.nm-out').value = f === 'lat' ? c.name : f === 'tr' ? c.meaning_bg : (c.bgCyr || c.bg || c.name);
+    };
+    box.querySelectorAll('tr[data-i] input[type=radio]').forEach((r) => r.addEventListener('change', () => setRow(r.closest('tr'), r.value)));
+    box.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => {
+      box.querySelectorAll(`tr[data-kind="${b.dataset.kind}"]`).forEach((tr) => setRow(tr, b.dataset.all));
+    }));
+    $('#btnNamesOk', box).addEventListener('click', async () => {
+      const q = await Pipeline.load(id);
+      const list = q.analysis.characters;
+      const entries = [];
+      box.querySelectorAll('tr[data-i]').forEach((tr) => {
+        const c = list[tr.dataset.i];
+        const f = (tr.querySelector('input[type=radio]:checked') || {}).value || 'cyr';
+        c.bgCyr = c.bgCyr || c.bg;
+        c.form = f;
+        c.bg = tr.querySelector('.nm-out').value.trim() || c.bgCyr || c.name;
+        c.userSet = true; delete c.auto;
+        entries.push({ kind: 'c', name: c.name, aliases: c.aliases || [], bg: c.bg, gender: c.gender, role: c.role, src: 'user' });
+      });
+      q.namesReviewed = true; q.status = 'paused';
+      if (q.series && entries.length) Series.upsert(q.series, entries, true);
+      await DB.putProject(q);
+      Pipeline.run(id);
+      setTimeout(() => renderProject(id), 100);
+    });
   }
 
   async function download(id) {
@@ -347,7 +413,7 @@ const App = (() => {
     const save = () => {
       Settings.set({
         key: $('#sKey', v).value.trim(), model: $('#sModel', v).value, fallbackModel: $('#sFallback', v).value,
-        chunkWords: +$('#sChunk', v).value || 3000, delay: +$('#sDelay', v).value || 6, searchNames: $('#sSearch', v).checked,
+        chunkWords: +$('#sChunk', v).value || 5000, delay: +$('#sDelay', v).value || 6, searchNames: $('#sSearch', v).checked,
       });
     };
     const test = async () => {

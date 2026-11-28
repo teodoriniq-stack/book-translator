@@ -45,7 +45,10 @@ const Pipeline = (() => {
   let modelList = null;
   async function backupModels(key, exclude) {
     try { if (!modelList) modelList = await Gemini.listModels(key); } catch { return []; }
-    return Gemini.pickDefaults(modelList).ranked.filter((id) => !exclude.includes(id)).slice(0, 3);
+    const ok = Gemini.pickDefaults(modelList).ranked.filter((id) => !exclude.includes(id) && !Gemini.isExhausted(id));
+    const fresh = ok.filter((id) => !Gemini.isSick(id));
+    const pick = [...fresh.filter((id) => !/lite/.test(id)).slice(0, 3), ...fresh.filter((id) => /lite/.test(id)).slice(0, 2)];
+    return pick.length ? pick : ok.slice(0, 3);
   }
 
   // Google е спрял стар модел -> минаваме сами на новия и го запомняме.
@@ -73,10 +76,10 @@ const Pipeline = (() => {
     let a = {};
     try {
       const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768 });
-      if (!r.blocked) a = Gemini.parseJSON(r.text);
+      if (!r.blocked) { a = Gemini.parseJSON(r.text); a.ok = true; }
     } catch (e) {
-      if (e instanceof Gemini.QuotaError || e instanceof Gemini.OverloadedError) throw e;
-      console.warn('Анализът не успя', e);
+      if (!(e instanceof SyntaxError)) throw e; // връзка/лимит -> опитваме пак по-късно, не продължаваме без карта на героите
+      console.warn('Анализът върна неразбираем отговор', e);
     }
     a.characters = (a.characters || []).filter((c) => c && c.name);
     a.terms = (a.terms || []).filter((t) => t && t.en);
@@ -243,8 +246,10 @@ const Pipeline = (() => {
     const ranked = Gemini.pickDefaults(list).ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
     const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));
     emit(p, 'Избирам свободен модел на Gemini…');
+    // първо само текущия (всяка проба харчи 1 от дневните заявки); другите — само ако той не отговаря
+    if (list.some((x) => x.id === s.model) && !Gemini.isExhausted(s.model) && await Gemini.ping(s.key, s.model)) { probedAt = Date.now(); return; }
     const order = [];
-    await Promise.all(cands.map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
+    await Promise.all(cands.filter((m) => m !== s.model && !Gemini.isExhausted(m)).map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
     probedAt = Date.now();
     if (!order.length) return;
     const main = s.modelManual && order.includes(s.model) ? s.model : order[0];
@@ -279,7 +284,7 @@ const Pipeline = (() => {
       p.status = 'running'; p.error = null;
       await DB.putProject(p); emit(p);
       await chooseModel(p);
-      if (!p.analysis) {
+      if (!p.analysis || (!p.analysis.ok && !(p.analysis.characters || []).length)) {
         emit(p, 'Анализирам книгата: герои, родове, имена, термини…');
         await patient(p, ctl, () => analyze(p));
         emit(p);
@@ -287,7 +292,12 @@ const Pipeline = (() => {
         await Series.pull(); // последните промени от приятелката
         Series.applyTo(p);
       }
-      const chunks = makeChunks(p, Settings.get().chunkWords || 3000);
+      // спираме, за да избереш как да се пишат имената
+      if (!p.namesReviewed && (p.analysis.characters || []).some((c) => !c.fromSeries)) {
+        p.status = 'review';
+        return;
+      }
+      const cw = Settings.get().chunkWords; const chunks = makeChunks(p, !cw || cw === 3000 ? 5000 : cw); // 3000 беше старата стойност
       for (const ch of chunks) {
         if (ctl.stop) break;
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
@@ -297,6 +307,7 @@ const Pipeline = (() => {
       }
       Series.collectFrom(p); // новите имена, открити по време на превода
       const pr = progress(p);
+      if (p.status === 'review') return;
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);

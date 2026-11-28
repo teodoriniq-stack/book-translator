@@ -17,7 +17,7 @@ QUALITY RULES
    She looked at me. "Run." → Тя ме погледна. — Бягай.
    Every paragraph that starts with speech starts with "— ". Quotations, titles and nicknames inside the narrative use „…“.
 6. PUNCTUATION by Bulgarian rules: commas before subordinate clauses (че, който, която, когато, ако, защото, докато...), „…“ for quotes, "…" for ellipsis, no space before punctuation, no comma before "и" in simple lists.
-7. NAMES: use the Bulgarian forms from the CHARACTER MAP and GLOSSARY exactly, every time. For a new proper name not in the map, transliterate it into Cyrillic by its real pronunciation (not letter by letter) and report it in "new_names". Keep invented fantasy terms consistent.
+7. NAMES: use the forms from the CHARACTER MAP and GLOSSARY exactly, every time — if the map gives a name in Latin letters, keep it in Latin letters; if it gives a translation, use the translation (declined/with article as Bulgarian grammar needs). For a new proper name not in the map, transliterate it into Cyrillic by its real pronunciation (not letter by letter) and report it in "new_names". Keep invented fantasy terms consistent.
 8. FORMATTING MARKERS: the text may contain markers like <t1>…</t1> (inline formatting such as italics) and <x2/> (line break, image, footnote link). Keep every marker exactly once, placed around/at the corresponding translated words. Do not invent markers. If a marker wraps only the first letter of a paragraph (drop cap), wrap the first letter of the translation.
 9. Follow the USER PREFERENCES strictly when present.
 
@@ -66,7 +66,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     return s;
   }
 
-  const analysisSystem = `You are a literary editor preparing an English novel for translation into Bulgarian. Books may contain violence and explicit sexual content; this is normal published fiction, analyse it neutrally. Answer only with JSON.`;
+  const analysisSystem = `You are a literary editor preparing an English novel for translation into Bulgarian. Books may contain violence and explicit sexual content; this is normal published fiction, analyse it neutrally. Answer only with JSON. Write all descriptive fields (role, tone, style_notes, notes, address_notes, genre) in Bulgarian.`;
 
   function buildAnalysis(meta, text) {
     return `Analyse this book and return JSON with exactly this shape:
@@ -76,11 +76,11 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
  "genre": "…", "tone": "short description of voice/register",
  "style_notes": "anything a translator must keep (slang level, archaic speech, humour…)",
  "narration": {"person": "first|third|mixed", "narrators": [{"name": "…", "gender": "male|female|unknown", "when": "e.g. chapters headed with her name / whole book"}]},
- "characters": [{"name": "English name", "aliases": ["nicknames, short forms"], "bg": "Bulgarian Cyrillic form by pronunciation", "gender": "male|female|unknown|group", "role": "very short", "unusual_name": true}],
+ "characters": [{"name": "English name", "aliases": ["nicknames, short forms"], "bg": "Cyrillic TRANSLITERATION by pronunciation — never a translation, also for nicknames (Raven → Рейвън, Thorn → Торн, Lucky → Лъки)", "meaning_bg": "Bulgarian translation ONLY if the name/nickname has a clear meaning (Raven → Гарвана, Thorn → Трън, Lucky → Късметлията); empty string for ordinary names", "nickname": false, "gender": "male|female|unknown|group", "role": "very short", "unusual_name": true}],
  "terms": [{"en": "invented or special term, place, title, creature", "bg": "Bulgarian equivalent", "note": "…"}],
  "address_notes": "who would say ти and who Вие to whom"
 }
-Include every named character (also minor ones) and their gender — this is critical because Bulgarian grammar depends on it. Use pronunciation hints given by the author in the text (pronunciation guides, glossaries). Set "unusual_name" true for names whose pronunciation is not obvious.
+Include every named character (also minor ones, max 80 most important) and their gender. Set "nickname" true when the name is a nickname, title-like name or "speaking" name with meaning — this is critical because Bulgarian grammar depends on it. Use pronunciation hints given by the author in the text (pronunciation guides, glossaries). Set "unusual_name" true for names whose pronunciation is not obvious.
 
 Title: ${meta.title || '?'}${meta.author ? '\nAuthor: ' + meta.author : ''}
 

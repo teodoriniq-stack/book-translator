@@ -14,7 +14,8 @@ const Gemini = (() => {
   const exhausted = new Map(); // модел -> кога е изчерпан дневният лимит
   const sick = new Map(); // модел -> кога е бил претоварен/не е отговорил
   const isSick = (m) => { const t = sick.get(m); return t && Date.now() - t < 20 * 60 * 1000; };
-  const isExhausted = (m) => { const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
+  const gone = new Set(); // спрени от Google модели
+  const isExhausted = (m) => { if (gone.has(m)) return true; const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
 
   let lastCall = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,7 +53,7 @@ const Gemini = (() => {
   }
 
   // Едно извикване. Връща {text, finish, blocked}.
-  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 180 }) {
+  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300 }) {
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       safetySettings: SAFETY,
@@ -109,6 +110,7 @@ const Gemini = (() => {
       if (r.status >= 500 && ++tries <= 6) { await sleep(8000 * tries); continue; }
       if ([400, 403, 404].includes(r.status) && /no longer available|not found|not supported|deprecated|retired|discontinued/i.test(msg) && !/API key/i.test(msg)) {
         const sug = (msg.match(/models\/[\w.-]*\w/g) || []).map((x) => x.slice(7)).filter((x) => x !== model);
+        gone.add(model);
         throw new ModelGoneError(msg, sug[sug.length - 1]);
       }
       if (r.status === 400 && /API key/i.test(msg)) throw new Error('Gemini ключът е невалиден. Провери го в Настройки.');
@@ -124,6 +126,7 @@ const Gemini = (() => {
       const body = { contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }], generationConfig: { maxOutputTokens: 20 } };
       const th = thinkingFor(model); if (th) body.generationConfig.thinkingConfig = th;
       const r = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
+      if (r.status === 429) { const t = await r.text(); if (/PerDay|per day/i.test(t)) exhausted.set(model, Date.now()); }
       if (!r.ok) sick.set(model, Date.now());
       return r.ok;
     } catch { sick.set(model, Date.now()); return false; } finally { clearTimeout(timer); }
