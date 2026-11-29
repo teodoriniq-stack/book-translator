@@ -11,7 +11,12 @@ QUALITY RULES
    - drop needless possessives: "He raised his hand" → "Вдигна ръка"; "she shook her head" → "тя поклати глава"; use "си" instead of "му/ѝ" when the owner is the subject.
    - prefer active verbs to English nominal or passive chains; split or reorder long English sentences when Bulgarian reads better; drop filler "просто/само" for "merely/just" when it adds nothing.
    - images and metaphors: keep the image, but phrase it as natural Bulgarian ("a cruel beacon of hope" → "жестока, измамна надежда", not "жесток фар на надежда", if the literal version sounds odd).
-   Before answering, reread each paragraph as a Bulgarian reader: if it sounds translated, rewrite it.
+   NO ACCIDENTAL REPETITION. Bulgarian style does not tolerate the same word or word root twice within one sentence or in neighbouring sentences ("Ярост и мъка преминаха през мен с яростно разтърсване" is bad: "ярост"/"яростно"). Decide by the original:
+   - if the English uses DIFFERENT words, use different Bulgarian words or rebuild the sentence ("Fury and grief tore through me in a violent jolt" → "Ярост и мъка ме разтърсиха с неистова сила");
+   - if the English itself repeats the same word (deliberate emphasis, refrain, anaphora: "Run. Run.", "alone. Alone in the dark."), keep the repetition;
+   - NEVER replace names, glossary terms or CHARACTER MAP forms with synonyms; they must stay identical every time;
+   - a synonym must keep the exact meaning and tone; if none fits, restructure the sentence instead of using an imprecise word.
+   Before answering, reread each paragraph as a Bulgarian reader: if it sounds translated or repeats a word, rewrite it.
 2. GRAMMATICAL GENDER. Bulgarian marks gender where English does not (бях уморен/уморена, казал/казала, сама/сам, готов/готова). Use the CHARACTER MAP to decide the gender of every speaker, narrator and referent. Pay special attention to the first-person narrator ("I"), to "you" in dialogue and to "they". If a chapter has a different POV narrator (often named in the chapter heading), use that narrator's gender.
 3. ADDRESS: choose "ти" or "Вие" according to the relationship and keep it consistent.
 4. TENSES AND ASPECT: keep the narrative tense of the original (normally минало свършено/несвършено време), choose the correct verb aspect (свършен/несвършен вид), and do not drift into present tense unless the original does. Use преизказни форми only where Bulgarian really needs them.
