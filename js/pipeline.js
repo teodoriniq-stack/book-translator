@@ -152,6 +152,27 @@ const Pipeline = (() => {
   }
 
   // ---------- 2. Превод ----------
+  // Имена от картата/речника, оставени по погрешка на латиница, се сменят с българската форма (без заявки към модела)
+  function fixLatinNames(p, blocks) {
+    const a = p.analysis || {};
+    const cyr = (x) => x && /[а-яА-Я]/.test(x);
+    const pairs = [];
+    for (const c of a.characters || []) if (c.name && cyr(c.bg)) pairs.push([c.name, c.bg]);
+    for (const t of a.terms || []) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
+    if (!pairs.length) return 0;
+    pairs.sort((x, y) => y[0].length - x[0].length);
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('(?<![A-Za-z])(' + pairs.map((x) => esc(x[0])).join('|') + ')(?![A-Za-z])', 'g');
+    const map = new Map(pairs.map((x) => [x[0], x[1]]));
+    let n = 0;
+    for (const b of blocks) {
+      if (b.st !== 'done' || !b.tr) continue;
+      const t = b.tr.replace(re, (m) => { n++; return map.get(m) || m; });
+      b.tr = t;
+    }
+    return n;
+  }
+
   function makeChunks(p, words) {
     const chunks = [];
     let cur = [], wc = 0, curDoc = null;
@@ -303,6 +324,7 @@ const Pipeline = (() => {
     allowLite = p.allowLite !== false && p.allowLite !== undefined;
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
+      fixLatinNames(p, p.blocks); // поправя и вече преведеното
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
@@ -329,6 +351,7 @@ const Pipeline = (() => {
         p._run = { phase: 'translate', i: i + 1, n: chunks.length, t0, tc: Date.now(), avg: i ? (Date.now() - t0) / i : 0, model: lastUsed || Settings.get().model };
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
         await patient(p, ctl, () => translateList(p, ch.filter((b) => b.st === 'new')));
+        fixLatinNames(p, ch);
         p._run.model = lastUsed || p._run.model;
         await DB.putProject(p);
         emit(p);
