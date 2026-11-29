@@ -302,6 +302,7 @@ const Pipeline = (() => {
     document.addEventListener('visibilitychange', relock);
     allowLite = p.allowLite !== false && p.allowLite !== undefined;
     try {
+      p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
