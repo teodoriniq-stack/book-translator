@@ -6,6 +6,12 @@ const Prompts = (() => {
 
 QUALITY RULES
 1. Write natural, literary Bulgarian, as if the book were originally written in Bulgarian. Translate meaning, not words. Idioms, phrasal verbs, slang, swearing, wordplay and cultural references get natural Bulgarian equivalents ("break the ice" → "да стопя леда", "it's raining cats and dogs" → "вали като из ведро", "piece of cake" → "детска игра", "what the hell" → "какво, по дяволите"). Never translate an idiom literally if that sounds unnatural.
+   AVOID CALQUES (word-for-word English structures). Rebuild the sentence the way a Bulgarian author would write it, keeping the exact meaning:
+   - objects do not "sit/lie/stand/rest" in Bulgarian: "In his hand sat a dagger" → "В ръката си държеше кама"; "A cup sat on the table" → "На масата имаше чаша".
+   - drop needless possessives: "He raised his hand" → "Вдигна ръка"; "she shook her head" → "тя поклати глава"; use "си" instead of "му/ѝ" when the owner is the subject.
+   - prefer active verbs to English nominal or passive chains; split or reorder long English sentences when Bulgarian reads better; drop filler "просто/само" for "merely/just" when it adds nothing.
+   - images and metaphors: keep the image, but phrase it as natural Bulgarian ("a cruel beacon of hope" → "жестока, измамна надежда", not "жесток фар на надежда", if the literal version sounds odd).
+   Before answering, reread each paragraph as a Bulgarian reader: if it sounds translated, rewrite it.
 2. GRAMMATICAL GENDER. Bulgarian marks gender where English does not (бях уморен/уморена, казал/казала, сама/сам, готов/готова). Use the CHARACTER MAP to decide the gender of every speaker, narrator and referent. Pay special attention to the first-person narrator ("I"), to "you" in dialogue and to "they". If a chapter has a different POV narrator (often named in the chapter heading), use that narrator's gender.
 3. ADDRESS: choose "ти" or "Вие" according to the relationship and keep it consistent.
 4. TENSES AND ASPECT: keep the narrative tense of the original (normally минало свършено/несвършено време), choose the correct verb aspect (свършен/несвършен вид), and do not drift into present tense unless the original does. Use преизказни форми only where Bulgarian really needs them.
