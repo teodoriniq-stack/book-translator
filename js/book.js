@@ -82,7 +82,11 @@ const Book = (() => {
   }
 
   const MARK_RE = /(<\/?t\d+>|<x\d+\/>)/;
-  const stripMarks = (s) => s.replace(/<\/?t\d+>|<x\d+\/>/g, '').replace(/\s+/g, ' ').trim();
+  // Моделът понякога изкривява маркерите („</2>“, „< t2 >“, „<x3>“) — оправяме ги, за да не излизат в текста
+  const repairMarks = (s) => String(s || '')
+    .replace(/<\s*(\/?)\s*t?\s*(\d+)\s*>/gi, '<$1t$2>')
+    .replace(/<\s*x\s*(\d+)\s*\/?\s*>/gi, '<x$1/>');
+  const stripMarks = (s) => repairMarks(s).replace(/<\/?t\d+>|<x\d+\/>/g, '').replace(/\s+/g, ' ').trim();
 
   function validMarks(tokens, map) {
     const stack = [];
@@ -104,6 +108,7 @@ const Book = (() => {
       if (map[k].v) deep[k] = map[k].node.cloneNode(true);
       else shallow[k] = map[k].node.cloneNode(false);
     }
+    translated = repairMarks(translated);
     const tokens = translated.split(MARK_RE).filter((t) => t !== '');
     while (el.firstChild) el.removeChild(el.firstChild);
     const usedX = new Set();
