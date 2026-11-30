@@ -68,7 +68,7 @@ const SeriesView = (() => {
           <form id="srOfficial">
             <label class="field small">Българският превод (EPUB/TXT) <input type="file" name="bg" accept=".epub,.txt" required></label>
             <label class="field small">Английският оригинал (по избор) <input type="file" name="en" accept=".epub,.txt"></label>
-            <button class="btn primary">Извлечи имената</button> <span id="srOffMsg" class="small"></span>
+            <button class="btn primary">Извлечи от превода</button> <span id="srOffMsg" class="small"></span>
           </form>
         </div>
       </div>
@@ -87,7 +87,7 @@ const SeriesView = (() => {
       </div>
       ${s.style || (s.examples || []).length ? `<div class="panel">
         <h3>📘 Стил на официалния превод <span class="muted small">— ползва се като образец при превода</span></h3>
-        <textarea id="srStyle" rows="8" style="width:100%">${esc(s.style || '')}</textarea>
+        <textarea id="srStyle" rows="8" style="width:100%;font:inherit">${esc(s.style || '')}</textarea>
         <details><summary class="small">Примерни откъси (${(s.examples || []).length})</summary>
           ${(s.examples || []).map((x, i) => `<div class="small" style="margin:.5em 0">${x.en ? `<div class="muted">${esc(x.en)}</div>` : ''}<div>${esc(x.bg)}</div><button class="x" data-dex="${i}">✕</button></div>`).join('')}
         </details>
