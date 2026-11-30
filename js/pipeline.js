@@ -147,8 +147,10 @@ const Pipeline = (() => {
     const data = Gemini.parseJSON(r.text);
     const entries = (data.entries || []).filter((e) => e && e.name && e.bg).map((e) => ({ ...e, kind: e.kind === 'c' ? 'c' : 't', src: 'official' }));
     Series.upsert(seriesKey, entries);
+    const examples = (Array.isArray(data.examples) ? data.examples : []).filter((x) => x && x.bg).map((x) => ({ en: en ? String(x.en || '') : '', bg: String(x.bg) }));
+    Series.setStyle(seriesKey, typeof data.style === 'string' ? data.style.trim() : '', examples);
     Series.addBook(seriesKey, bg.title || bgFile.name, null);
-    return entries.length;
+    return { entries: entries.length, expressions: entries.filter((e) => /израз/i.test(e.note || '')).length, examples: examples.length, style: !!data.style };
   }
 
   // ---------- 2. Превод ----------

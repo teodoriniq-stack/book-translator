@@ -70,6 +70,13 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     let s = `BOOK\n${bookInfo(p)}\n`;
     if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
     if (terms.length || glob.length) s += `\nGLOSSARY\n` + [...terms, ...glob].map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
+    const ser = p.series && Series.get(p.series);
+    if (ser && (ser.style || (ser.examples || []).length)) {
+      s += `\nSERIES STYLE — earlier books of this series were published in Bulgarian; imitate that translator's voice (but keep translating THIS text faithfully)\n`;
+      if (ser.style) s += ser.style + '\n';
+      const ex = (ser.examples || []).filter((x) => x && x.bg).slice(0, 10);
+      if (ex.length) s += `Examples from the official Bulgarian translation:\n` + ex.map((x) => (x.en ? `EN: ${x.en}\nBG: ${x.bg}` : `BG: ${x.bg}`)).join('\n') + '\n';
+    }
     if (prefs.length) s += `\nUSER PREFERENCES\n` + prefs.map((x) => `- Do not use „${x.avoid}“; use „${x.prefer}“ instead.`).join('\n') + '\n';
     if (ctx && ctx.length) s += `\nPREVIOUS PASSAGE (already translated, for continuity only — do not translate again)\n` + ctx.map((b) => `EN: ${b.plain}\nBG: ${Book.stripMarks(b.tr)}`).join('\n') + '\n';
     if (chapterTitle) s += `\nCURRENT CHAPTER: ${chapterTitle}\n`;
@@ -108,9 +115,17 @@ Answer ONLY with a JSON array: [{"source": "Name", "pronunciation": "e.g. RISE-a
 
   function buildOfficial(seriesName, bgText, enText) {
     return `Below is the OFFICIAL published Bulgarian translation of a book from the series "${seriesName}"${enText ? ', followed by the English original of the same book' : ''}.
-Extract every proper name and special term exactly as the official Bulgarian translation renders it: characters (also minor ones, nicknames), creatures and races, places, titles and ranks, magic, objects, organisations, invented words.
+Do three things.
+
+1) ENTRIES. Extract every proper name and special term exactly as the official Bulgarian translation renders it: characters (also minor ones, nicknames), creatures and races, places, titles and ranks, magic, objects, organisations, invented words.
+ALSO extract recurring EXPRESSIONS typical of this series and how the official translation renders them: oaths and curses ("By the gods", "Godsteeth"…), exclamations, forms of address ("sir", "my lady", "Your Majesty"), honorifics, catchphrases, recurring idioms. Put them as kind "t" with note "израз".
 For each give the English original${enText ? ' (find it in the English text)' : ' (use your knowledge of the series; if unsure, give your best guess and say so in note)'}.
-Return ONLY JSON: {"entries":[{"kind":"c|t","name":"English original","aliases":["English nicknames"],"bg":"exact Bulgarian form from the translation","gender":"male|female|unknown|group (characters only)","role":"very short","note":"…"}]}
+
+2) STYLE. Describe in Bulgarian (6-12 short bullet lines) how the official translator writes, so another translator can imitate it: sentence length and rhythm, register (literary/colloquial), vocabulary choices, how dialogue and dialogue tags are rendered, how crude/explicit language is rendered, archaisms, use of ти/Вие, recurring stylistic habits, punctuation habits.
+
+3) EXAMPLES. Pick 8 short representative passages (each 1-4 sentences, max 70 words): dialogue, action, description, inner monologue, emotional/intimate scene, crude speech. Copy the Bulgarian EXACTLY, word for word, from the official translation${enText ? ', and give the matching English original EXACTLY from the English text' : ''}. Prefer passages that show the translator's skill (idioms rendered freely, natural Bulgarian word order).
+
+Return ONLY JSON: {"entries":[{"kind":"c|t","name":"English original","aliases":["English nicknames"],"bg":"exact Bulgarian form from the translation","gender":"male|female|unknown|group (characters only)","role":"very short","note":"…"}],"style":"- …\n- …","examples":[{"en":"${enText ? 'English original' : ''}","bg":"official Bulgarian"}]}
 kind "c" = character/person, "t" = everything else.
 
 BULGARIAN TRANSLATION:

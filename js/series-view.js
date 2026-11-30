@@ -64,7 +64,7 @@ const SeriesView = (() => {
         </div>
         <div class="panel">
           <h3>📘 Добави официален български превод</h3>
-          <p class="small">Имаш ли вече издадена на български книга от поредицата? Качи я и имената, съществата и местата ще се вземат точно както са в официалния превод. Ако имаш и английския ѝ оригинал, добави и него за по-голяма точност.</p>
+          <p class="small">Имаш ли вече издадена на български книга от поредицата? Качи я и имената, съществата, местата, клетвите и обръщенията ще се вземат точно както са в официалния превод, а стилът на преводача ще се ползва като образец. Ако имаш и английския ѝ оригинал, добави го: тогава моделът вижда как точно е преведено всяко изречение. Може да качиш няколко книги една по една.</p>
           <form id="srOfficial">
             <label class="field small">Българският превод (EPUB/TXT) <input type="file" name="bg" accept=".epub,.txt" required></label>
             <label class="field small">Английският оригинал (по избор) <input type="file" name="en" accept=".epub,.txt"></label>
@@ -85,6 +85,13 @@ const SeriesView = (() => {
         <tbody>${terms.map(row).join('')}</tbody></table>
         <form class="inline-form add-row" data-kind="t"><input name="name" placeholder="Термин (англ.)" required><input name="bg" placeholder="На български" required><button class="btn small">Добави</button></form>
       </div>
+      ${s.style || (s.examples || []).length ? `<div class="panel">
+        <h3>📘 Стил на официалния превод <span class="muted small">— ползва се като образец при превода</span></h3>
+        <textarea id="srStyle" rows="8" style="width:100%">${esc(s.style || '')}</textarea>
+        <details><summary class="small">Примерни откъси (${(s.examples || []).length})</summary>
+          ${(s.examples || []).map((x, i) => `<div class="small" style="margin:.5em 0">${x.en ? `<div class="muted">${esc(x.en)}</div>` : ''}<div>${esc(x.bg)}</div><button class="x" data-dex="${i}">✕</button></div>`).join('')}
+        </details>
+      </div>` : ''}
       <div class="panel">
         <h3>Предпочитания за поредицата</h3>
         <table class="tbl"><tbody>${Series.prefs(key).map((p) => `<tr><td>не „${esc(p.avoid)}“</td><td>а „${esc(p.prefer)}“</td><td><button class="x" data-dpref="${esc(p.avoid)}">✕</button></td></tr>`).join('') || '<tr><td class="muted small">Добавят се, когато поправиш дума в редактора и избереш „запомни“.</td></tr>'}</tbody></table>
@@ -105,6 +112,9 @@ const SeriesView = (() => {
       Series.upsert(key, [{ kind: f.dataset.kind, name: d.name.trim(), bg: d.bg.trim(), gender: d.gender, src: 'user' }], true);
       render(key);
     }));
+    const st = $('#srStyle', v);
+    if (st) st.addEventListener('change', () => { Series.update(key, (x) => { x.style = st.value; x.styleU = Date.now(); }); UI.toast('Запазено'); });
+    v.querySelectorAll('[data-dex]').forEach((b) => b.addEventListener('click', () => { Series.update(key, (x) => { x.examples.splice(+b.dataset.dex, 1); x.styleU = Date.now(); }); render(key); }));
     $('#srSync', v).addEventListener('click', async () => { await Series.pull(); render(key); });
     $('#srExport', v).addEventListener('click', () => UI.download(new Blob([JSON.stringify(Series.get(key), null, 2)], { type: 'application/json' }), `${s.name}.json`));
     $('#srDel', v).addEventListener('click', async () => {
@@ -115,10 +125,10 @@ const SeriesView = (() => {
       e.preventDefault();
       if (!Settings.get().key) { UI.toast('Първо въведи Gemini ключ в Настройки.'); return; }
       const f = e.target, msg = $('#srOffMsg', v), btn = f.querySelector('button');
-      btn.disabled = true; msg.textContent = 'Чета книгата и вадя имената… (може да отнеме минута-две)';
+      btn.disabled = true; msg.textContent = 'Чета книгата и вадя имената, изразите и стила… (може да отнеме няколко минути)';
       try {
-        const n = await Pipeline.importOfficial(key, f.bg.files[0], f.en.files[0]);
-        UI.toast(`Добавени ${n} имена и термина от официалния превод`);
+        const r = await Pipeline.importOfficial(key, f.bg.files[0], f.en.files[0]);
+        UI.toast(`От официалния превод: ${r.entries} имена, термини и изрази (от тях ${r.expressions} изрази), ${r.examples} примерни откъса${r.style ? ' и описание на стила' : ''}`, 8000);
         render(key);
       } catch (err) { console.error(err); msg.innerHTML = `<span class="warn">${esc(err.message)}</span>`; btn.disabled = false; }
     });

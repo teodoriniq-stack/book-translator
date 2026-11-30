@@ -57,6 +57,7 @@ const Series = (() => {
       books: mergeArr(a.books, b.books, (x) => norm(x.title), newer),
       entries: mergeArr(a.entries, b.entries, eKey, better),
       prefs: mergeArr(a.prefs, b.prefs, (x) => x.avoid, newer),
+      ...((a.styleU || 0) >= (b.styleU || 0) ? { style: a.style, examples: a.examples, styleU: a.styleU } : { style: b.style, examples: b.examples, styleU: b.styleU }),
     };
   }
 
@@ -128,6 +129,17 @@ const Series = (() => {
   function addPref(key, avoid, prefer) {
     update(key, (s) => { s.prefs = s.prefs.filter((p) => p.avoid !== avoid); s.prefs.push({ avoid, prefer, u: Date.now() }); });
   }
+  // Стил на официалния превод: описание + примерни откъси. Примерите се трупат от няколко книги (до 12, най-новите първи).
+  function setStyle(key, style, examples) {
+    update(key, (s) => {
+      if (style) s.style = style;
+      if (examples && examples.length) {
+        const seen = new Set();
+        s.examples = [...examples, ...(s.examples || [])].filter((x) => { const k = x.bg.slice(0, 60); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12);
+      }
+      s.styleU = Date.now();
+    });
+  }
   function removePref(key, avoid) {
     update(key, (s) => { const p = s.prefs.find((x) => x.avoid === avoid); if (p) { p.del = true; p.u = Date.now(); } });
   }
@@ -173,7 +185,7 @@ const Series = (() => {
 
   return {
     norm, load, list: () => Object.entries(load()).map(([key, s]) => ({ key, ...s })), get: (k) => load()[k],
-    ensure, upsert, remove, addBook, addPref, removePref, removeSeries, applyTo, collectFrom,
+    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, applyTo, collectFrom,
     prefs: (k) => ((load()[k] || {}).prefs || []).filter((x) => !x.del),
     pull, push, cloudOn: () => !!cloudCfg(), syncState: () => syncState, on: (f) => listeners.add(f), rpc,
   };
