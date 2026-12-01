@@ -327,6 +327,7 @@ const Pipeline = (() => {
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
+      p.blocks.forEach((b) => { if (b.tr) b.tr = Punct.polish(b.tr); }); // със/във и познати грешни думи и във вече преведеното
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);

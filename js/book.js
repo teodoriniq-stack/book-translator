@@ -243,7 +243,7 @@ const Book = (() => {
   async function buildEpub(ab, project) {
     const ep = await openEpub(ab);
     const tr = {};
-    for (const b of project.blocks) if (b.tr) tr[b.id] = b.tr;
+    for (const b of project.blocks) if (b.tr) tr[b.id] = Punct.polish(b.tr);
     const files = {};
     for (let d = 0; d < ep.docs.length; d++) {
       const f = zipFile(ep.zip, ep.docs[d]);
@@ -320,7 +320,7 @@ const Book = (() => {
   function buildTxt(ab, project) {
     const segs = splitTxt(decodeTxt(ab));
     const tr = {};
-    for (const b of project.blocks) if (b.tr) tr[b.id] = stripMarks(b.tr);
+    for (const b of project.blocks) if (b.tr) tr[b.id] = stripMarks(Punct.polish(b.tr));
     const out = segs.map((s, i) => isJunk(s.text.trim()) ? s.sep : (tr[`t:${i}`] !== undefined ? s.text.match(/^\s*/)[0] + tr[`t:${i}`] + s.text.match(/\s*$/)[0] : s.text) + s.sep).join('');
     return new Blob([out], { type: 'text/plain;charset=utf-8' });
   }
