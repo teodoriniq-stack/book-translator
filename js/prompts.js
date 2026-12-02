@@ -83,7 +83,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     if (ctx && ctx.length) s += `\nPREVIOUS PASSAGE (already translated, for continuity only — do not translate again)\n` + ctx.map((b) => `EN: ${b.plain}\nBG: ${Book.stripMarks(b.tr)}`).join('\n') + '\n';
     if (chapterTitle) s += `\nCURRENT CHAPTER: ${chapterTitle}\n`;
     if (extra) s += `\nUSER INSTRUCTION FOR THIS PASSAGE: ${extra}\n`;
-    s += `\nTRANSLATE (JSON array of {id, s}):\n` + JSON.stringify(blocks.map((b) => ({ id: b.id, s: b.src })));
+    s += `\nTRANSLATE (JSON array of {id, s}). Return exactly one item per id, in the same order; each "t" must translate the "s" with THE SAME id. Never skip a paragraph or shift ids:\n` + JSON.stringify(blocks.map((b) => ({ id: b.id, s: b.src })));
     return s;
   }
 

@@ -28,6 +28,8 @@ const Punct = (() => {
     let s = str
       .replace(new RegExp('(?<![\\p{L}\\d])([сС])( +' + M + ')(?=[сСзЗ])', 'gu'), (m, c, sp) => (c === 'С' ? 'Със' : 'със') + sp)
       .replace(new RegExp('(?<![\\p{L}\\d])([вВ])( +' + M + ')(?=[вВфФ])', 'gu'), (m, c, sp) => (c === 'В' ? 'Във' : 'във') + sp);
+    // „не„ -> „не“ (моделът понякога затваря с отваряща кавичка)
+    s = s.replace(/„([^“„”"]{1,120})„(?=[\s.,!?;:—…<]|$)/g, '„$1“');
     for (const [bad, good] of BAD_WORDS) {
       s = s.replace(new RegExp('(?<!\\p{L})' + bad, 'giu'), (m) => (m[0] === m[0].toUpperCase() ? good[0].toUpperCase() + good.slice(1) : good));
     }

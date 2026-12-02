@@ -247,6 +247,25 @@ const Pipeline = (() => {
     }
   }
 
+  // Понякога моделът бърка номерата и слага превода на един абзац под друг
+  // (в „Жарта на вечния пламък“ 52 абзаца бяха изместени с 50). Сравняваме всеки превод с оригинала му:
+  // дължина, реплика (кавички ↔ тире), въпрос, възклицание. При верни преводи разминаване има при ~1 на 1000
+  // абзаца (най-много 2 в парче от 100), при изместени — при 3 от 4.
+  function misfit(b, t) {
+    const e = (b.plain || '').trim(); t = Book.stripMarks(Punct.fix(t) || '').trim();
+    if (!e || !t) return 0;
+    let d = Math.abs(Math.log((t.length + 30) / (e.length * 1.05 + 30)));
+    if (/^[“"‘]/.test(e) !== /^[—–-]/.test(t)) d += 0.7;
+    if (/\?/.test(e) !== /\?/.test(t)) d += 0.3;
+    if (/!/.test(e) !== /!/.test(t)) d += 0.2;
+    return d;
+  }
+  function looksMisaligned(blocks, res) {
+    let n = 0, bad = 0;
+    for (const b of blocks) if (res.has(b.id)) { n++; if (misfit(b, res.get(b.id)) > 0.8) bad++; }
+    return bad >= 3 && bad >= n * 0.1;
+  }
+
   async function translateList(p, blocks) {
     let res;
     try { res = await attempt(p, blocks); }
@@ -258,6 +277,14 @@ const Pipeline = (() => {
         return translateList(p, blocks.slice(h));
       }
       throw e;
+    }
+    // разместен отговор -> не го записваме, превеждаме парчето наново на две половини
+    if (blocks.length >= 3 && looksMisaligned(blocks, res)) {
+      console.warn('Разместен превод — превеждам наново на две половини', blocks[0].id);
+      emit(p, 'Моделът обърка реда на абзаците — превеждам тази част наново…');
+      const h = Math.ceil(blocks.length / 2);
+      await translateList(p, blocks.slice(0, h));
+      return translateList(p, blocks.slice(h));
     }
     const missing = [];
     for (const b of blocks) {
