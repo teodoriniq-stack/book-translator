@@ -280,10 +280,12 @@ const Pipeline = (() => {
   }
 
   // Преди превод: питаме няколко модела наведнъж и взимаме най-бързо отговорилия.
-  let probedAt = 0;
+  let probedAt = 0, probedKey = '';
   async function chooseModel(p) {
-    if (Date.now() - probedAt < 20 * 60 * 1000) return;
     const s = Settings.get();
+    // нов ключ -> пробваме моделите наново, без да чакаме 20 минути
+    if (s.key !== probedKey) { probedAt = 0; modelList = null; probedKey = s.key; }
+    if (Date.now() - probedAt < 20 * 60 * 1000) return;
     let list;
     try { list = await Gemini.listModels(s.key); } catch { return; }
     const d = Gemini.pickDefaults(list);

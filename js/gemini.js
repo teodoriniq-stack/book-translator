@@ -16,6 +16,13 @@ const Gemini = (() => {
   const isSick = (m) => { const t = sick.get(m); return t && Date.now() - t < 20 * 60 * 1000; };
   const gone = new Set(); // спрени от Google модели
   const isExhausted = (m) => { if (gone.has(m)) return true; const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
+  // Лимитите са на ключ: при нов ключ забравяме кои модели са били изчерпани/претоварени със стария.
+  let curKey = null;
+  function useKey(key) {
+    if (!key || key === curKey) return;
+    if (curKey !== null) { exhausted.clear(); sick.clear(); console.info('Нов ключ: забравям старите лимити'); }
+    curKey = key;
+  }
 
   let lastCall = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,6 +34,7 @@ const Gemini = (() => {
   }
 
   async function listModels(key) {
+    useKey(key);
     const r = await fetch(`${BASE}/models?pageSize=1000`, { headers: { 'x-goog-api-key': key } });
     const j = await r.json();
     if (!r.ok) throw new Error((j.error && j.error.message) || `HTTP ${r.status}`);
@@ -57,6 +65,7 @@ const Gemini = (() => {
 
   // Едно извикване. Връща {text, finish, blocked}.
   async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300 }) {
+    useKey(key);
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       safetySettings: SAFETY,
@@ -123,6 +132,7 @@ const Gemini = (() => {
 
   // Кратка проба: отговаря ли моделът бързо в момента?
   async function ping(key, model, sec = 25) {
+    useKey(key);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), sec * 1000);
     try {
