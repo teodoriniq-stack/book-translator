@@ -518,7 +518,8 @@ const App = (() => {
       const st = Series.syncState();
       m.innerHTML = st.ok ? `<span class="ok">✓ ${esc(st.msg)} · ${Series.list().length} поредици</span>` : `<span class="warn">✕ ${esc(st.msg)}</span>`;
     });
-    v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', () => { save(); Settings.set({ modelManual: true }); }));
+    // ръчно избраният основен модел се помни отделно: сайтът се връща към него, дори временно да е минал на резервния
+    v.querySelectorAll('select').forEach((s2) => s2.addEventListener('change', () => { save(); Settings.set({ modelManual: true, preferredModel: $('#sModel', v).value }); }));
     if (s.key) test();
   }
 

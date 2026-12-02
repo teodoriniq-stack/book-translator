@@ -286,16 +286,28 @@ const Pipeline = (() => {
     const s = Settings.get();
     let list;
     try { list = await Gemini.listModels(s.key); } catch { return; }
-    const ranked = Gemini.pickDefaults(list).ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
+    const d = Gemini.pickDefaults(list);
+    const ranked = d.ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
     const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));
+    const has = (m) => m && list.some((x) => x.id === m);
+    // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Hydrogen).
+    // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
+    const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
     emit(p, 'Избирам свободен модел на Gemini…');
+    if (has(want) && want !== s.model && !Gemini.isExhausted(want) && await Gemini.ping(s.key, want)) {
+      probedAt = Date.now();
+      const fb = s.model && !/lite/.test(s.model) ? s.model : s.fallbackModel; // досегашният става резервен
+      Settings.set({ model: want, fallbackModel: fb !== want ? fb : '' });
+      console.info('Връщам се на модел', want);
+      return;
+    }
     // първо само текущия (всяка проба харчи 1 от дневните заявки); другите — само ако той не отговаря
-    if (list.some((x) => x.id === s.model) && !Gemini.isExhausted(s.model) && await Gemini.ping(s.key, s.model)) { probedAt = Date.now(); return; }
+    if (has(s.model) && !Gemini.isExhausted(s.model) && await Gemini.ping(s.key, s.model)) { probedAt = Date.now(); return; }
     const order = [];
-    await Promise.all(cands.filter((m) => m !== s.model && !Gemini.isExhausted(m)).map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
+    await Promise.all(cands.filter((m) => m !== s.model && m !== want && !Gemini.isExhausted(m)).map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
     probedAt = Date.now();
     if (!order.length) return;
-    const main = s.modelManual && order.includes(s.model) ? s.model : order[0];
+    const main = order.includes(want) ? want : (s.modelManual && order.includes(s.model) ? s.model : order[0]);
     Settings.set({ model: main, fallbackModel: order.find((m) => m !== main) || s.fallbackModel });
     console.info('Избран модел:', main, '— отговорили:', order);
   }
@@ -324,6 +336,7 @@ const Pipeline = (() => {
     const relock = async () => { if (document.visibilityState === 'visible' && running.has(id) && navigator.wakeLock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} } };
     document.addEventListener('visibilitychange', relock);
     allowLite = p.allowLite !== false && p.allowLite !== undefined;
+    lastUsed = ''; // иначе в началото се показва моделът от предишното пускане
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
