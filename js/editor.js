@@ -1,6 +1,6 @@
 // Редактор: оригинал и превод един до друг, поправки „замени навсякъде“, речник.
 const Editor = (() => {
-  let p = null, docIdx = 0, onlyFlag = false;
+  let p = null, docIdx = 0, onlyFlag = false, query = '';
   const FM_CLASS = { i: 'i', em: 'i', cite: 'i', b: 'b', strong: 'b', u: 'u', a: 'a', sup: 'sup', sub: 'sub', small: 'small' };
 
   // маркери -> HTML за показване/редакция
@@ -45,11 +45,44 @@ const Editor = (() => {
     for (const b of p.blocks) { const c = counts[b.d]; c.n++; if (b.st === 'flag') c.f++; if (b.st !== 'new') c.done++; }
     $('#chapterList').innerHTML = `
       <div class="ch-head"><a href="#project/${p.id}">← Към книгата</a></div>
+      <input type="search" id="edSearch" class="ed-search" placeholder="🔎 Търси в цялата книга" value="${esc(query)}" autocomplete="off">
       <label class="row-check small"><input type="checkbox" id="onlyFlag" ${onlyFlag ? 'checked' : ''}> само за преглед ⚠</label>
       ${p.docs.map((d, i) => counts[i].n ? `<a class="ch ${i === docIdx ? 'active' : ''} ${counts[i].done ? '' : 'pending'}" data-doc="${i}">
         <span>${esc(d.title || 'Раздел ' + (i + 1))}</span>${counts[i].f ? `<b class="warn">⚠${counts[i].f}</b>` : ''}</a>` : '').join('')}`;
     $('#chapterList').querySelectorAll('[data-doc]').forEach((a) => a.addEventListener('click', () => { docIdx = +a.dataset.doc; renderChapters(); renderDoc(); }));
     $('#onlyFlag').addEventListener('change', (e) => { onlyFlag = e.target.checked; renderDoc(); });
+    let t = null;
+    $('#edSearch').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim(); query.length >= 2 ? renderSearch() : renderDoc(); }, 250); });
+  }
+
+  // Търсене в цялата книга (оригинал и превод); клик -> отива на абзаца
+  function renderSearch() {
+    const q = query.toLowerCase();
+    const snip = (text) => {
+      const i = text.toLowerCase().indexOf(q);
+      if (i < 0) return esc(text.slice(0, 160)) + (text.length > 160 ? '…' : '');
+      const a = Math.max(0, i - 70), part = (a ? '…' : '') + text.slice(a, i + q.length + 90) + (i + q.length + 90 < text.length ? '…' : '');
+      return esc(part).replace(new RegExp(esc(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (m) => `<mark>${m}</mark>`);
+    };
+    const hits = p.blocks.filter((b) => (b.plain || '').toLowerCase().includes(q) || Book.stripMarks(b.tr || '').toLowerCase().includes(q));
+    const shown = hits.slice(0, 300);
+    $('#editorMain').innerHTML = `
+      <div class="ed-head"><h2>🔎 „${esc(query)}“</h2><div class="actions"><button class="btn" id="srClose">✕ Затвори търсенето</button></div></div>
+      <p class="muted small">${hits.length ? `Намерени: <b>${hits.length}</b> ${hits.length === 1 ? 'абзац' : 'абзаца'}${hits.length > shown.length ? ` (показани първите ${shown.length})` : ''}. Кликни, за да отидеш там.` : 'Нищо не е намерено.'}</p>
+      <div class="search-hits">${shown.map((b) => {
+        const tr = Book.stripMarks(b.tr || '');
+        return `<a class="hit" data-id="${b.id}"><div class="small muted">${esc((p.docs[b.d] || {}).title || '')}</div>
+          ${(b.plain || '').toLowerCase().includes(q) ? `<div class="small">${snip(b.plain)}</div>` : ''}
+          ${tr ? `<div>${snip(tr)}</div>` : '<div class="muted small">още не е преведено</div>'}</a>`;
+      }).join('')}</div>`;
+    $('#srClose').addEventListener('click', () => { query = ''; $('#edSearch').value = ''; renderDoc(); });
+    $('#editorMain').querySelectorAll('.hit').forEach((a) => a.addEventListener('click', () => {
+      const b = p.blocks.find((x) => x.id === a.dataset.id);
+      docIdx = b.d; onlyFlag = false;
+      renderChapters(); renderDoc();
+      const row = $(`.row[data-id="${CSS.escape(b.id)}"]`);
+      if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('found'); setTimeout(() => row.classList.remove('found'), 2500); }
+    }));
   }
 
   function renderDoc() {

@@ -145,3 +145,9 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 
 .check-list { margin: 6px 0 10px; padding-left: 20px; }
 .check-list li { margin: 6px 0; }
+
+.ed-search { width: 100%; margin: 6px 0 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--bg, #fff); }
+.search-hits .hit { display: block; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; color: inherit; text-decoration: none; }
+.search-hits .hit:hover { background: rgba(0,0,0,.04); }
+.search-hits mark, .row mark { background: #ffe58a; color: inherit; padding: 0 1px; }
+.row.found { outline: 3px solid #e8b931; outline-offset: 2px; transition: outline-color .5s; }
