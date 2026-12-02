@@ -64,6 +64,7 @@ const Editor = (() => {
           <div class="src">${toHtml(b.src, b.fm)}</div>
           <div class="trw">
             <div class="tr" contenteditable="${b.st === 'new' ? 'false' : 'true'}" spellcheck="true" lang="bg">${b.st === 'new' ? '<span class="muted">още не е преведено…</span>' : toHtml(b.tr, b.fm, true)}</div>
+            ${b.st === 'new' ? '' : '<button class="btn small primary hidden" data-save title="Запази поправката (или Ctrl+Enter)">✓ Запази</button>'}
             ${b.note ? `<div class="note">⚠ ${esc(b.note)} <button class="link" data-ok="${b.id}">Наред е</button></div>` : ''}
           </div>
           <div class="tools"><button title="Преведи отново този абзац" data-re="${b.id}">↻</button></div>
@@ -71,8 +72,11 @@ const Editor = (() => {
     const main = $('#editorMain');
     $('#edDown', main).addEventListener('click', () => App.download(p.id));
     main.querySelectorAll('.tr[contenteditable="true"]').forEach((el) => {
-      el.addEventListener('focus', () => { el.dataset.before = fromHtml(el); });
-      el.addEventListener('blur', () => onEdit(el));
+      const btn = el.parentNode.querySelector('[data-save]');
+      el.addEventListener('focus', () => { el.dataset.before = fromHtml(el); if (btn) btn.classList.remove('hidden'); });
+      el.addEventListener('blur', () => { if (btn) btn.classList.add('hidden'); onEdit(el); });
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); el.blur(); } });
+      if (btn) btn.addEventListener('mousedown', (e) => { e.preventDefault(); el.blur(); }); // запазва при натискане
     });
     main.querySelectorAll('[data-re]').forEach((b) => b.addEventListener('click', () => retranslate(b.dataset.re)));
     main.querySelectorAll('[data-ok]').forEach((b) => b.addEventListener('click', async () => {
@@ -102,6 +106,10 @@ const Editor = (() => {
     if (!b || after === before) return;
     b.tr = after; b.st = 'done'; b.edited = true; delete b.note;
     await DB.putProject(p);
+    UI.toast('✓ Запазено');
+    row.classList.remove('flag'); row.classList.add('done');
+    const nt = row.querySelector('.note'); if (nt) nt.remove();
+    renderChapters();
     const d = diff(Book.stripMarks(before), Book.stripMarks(after));
     if (!d.old || !d.neu || d.oldN > 4 || d.old === d.neu) return;
     const re = wordRe(d.old);
