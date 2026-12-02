@@ -1,0 +1,210 @@
+// Проверка на превода без заявки към Gemini (не харчи лимит).
+// Търси същото, което намерихме при ръчния преглед на „Жарта на вечния пламък“:
+// разместени абзаци, думи на латиница, повторени думи, руски букви, грешен род на разказвача,
+// имена и термини, писани по различни начини. Съмнителните абзаци се отбелязват с ⚠ за редактора.
+const Checker = (() => {
+  const TAG = '🔍 ';
+  const L = '[\\p{L}]';
+  const strip = (s) => Book.stripMarks(s || '');
+  const CLITICS = new Set(['си', 'ми', 'ти', 'те', 'го', 'ги', 'му', 'ѝ', 'ни', 'ви', 'се', 'да', 'не', 'по', 'то', 'ли']);
+
+  function lev(a, b) {
+    if (Math.abs(a.length - b.length) > 3) return 9;
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+
+  // колко не си пасват оригинал и превод (дължина, реплика, въпрос, възклицание)
+  function misfit(en, bg) {
+    let d = Math.abs(Math.log((bg.length + 30) / (en.length * 1.05 + 30)));
+    if (/^[“"‘]/.test(en) !== /^[—–-]/.test(bg)) d += 0.7;
+    if (/\?/.test(en) !== /\?/.test(bg)) d += 0.3;
+    if (/!/.test(en) !== /!/.test(bg)) d += 0.2;
+    return d;
+  }
+
+  // разказвачът на глава: заглавието е името му (напр. DIEM, LUTHER)
+  function narratorGender(p, title) {
+    const t = (title || '').trim().toLowerCase();
+    if (!t || t.length > 30) return null;
+    for (const c of (p.analysis && p.analysis.characters) || []) {
+      const first = (c.name || '').split(' ')[0].toLowerCase();
+      if (first && (t === first || t === (c.name || '').toLowerCase()) && /^(male|female)$/.test(c.gender)) return c.gender;
+    }
+    return null;
+  }
+  const MASC = /(?<!\p{L})(бях|съм|бъда)\s+(сам|готов|сигурен|\p{L}{2,}(?:ен|ан|ял|ал|ил|ел|ъл|ул|ол))(?!\p{L})/u;
+  const FEM = /(?<!\p{L})(бях|съм|бъда)\s+(сама|готова|сигурна|\p{L}{2,}(?:на|ла))(?!\p{L})/u;
+  const NOT_ADJ = new Set(['един', 'една', 'жена', 'страна', 'стена', 'цена', 'смяна', 'вина', 'тишина', 'сила', 'зала', 'глава', 'земя',
+    'свидетел', 'приятел', 'учител', 'родител', 'пазител', 'спасител', 'предател', 'капан', 'тиран', 'план', 'великан', 'пленник']);
+  const SKIP_DOC = /copyright|contents|acknowledg|about the author|съдържание|also by/i;
+  const narration = (bg) => (/^[—–-]/.test(bg) ? '' : bg.split(/\s[—–]\s/)[0]);
+
+  function allowedLatin(p) {
+    const ok = new Set();
+    for (const c of (p.analysis && p.analysis.characters) || []) if (c.bg && /[A-Za-z]/.test(c.bg)) c.bg.split(/\s+/).forEach((w) => ok.add(w.toLowerCase()));
+    return ok;
+  }
+
+  // Основната проверка. mark=true -> отбелязва абзаците с ⚠ (st='flag', note)
+  function run(p, { mark = true } = {}) {
+    const items = []; // {kind, text, ids, fix?}
+    const add = (kind, text, ids, fix) => items.push({ kind, text, ids, fix });
+    const flags = new Map(); // id -> [бележки]
+    const flag = (b, note) => { if (!flags.has(b.id)) flags.set(b.id, []); flags.get(b.id).push(note); };
+    const titleOf = (b) => (p.docs[b.d] || {}).title || '';
+    // първо автоматичните поправки (латински букви в български думи, кавички, със/във, познати грешни думи)
+    let autoFixed = 0;
+    for (const b of p.blocks) { if (!b.tr) continue; const t = Punct.polish(b.tr); if (t !== b.tr) { b.tr = t; autoFixed++; } }
+    if (autoFixed) add('auto', `Поправени автоматично: ${autoFixed} абзаца (латински букви в български думи, кавички „…“, със/във).`, []);
+    const blocks = p.blocks.filter((b) => b.tr && b.st !== 'new' && !SKIP_DOC.test(titleOf(b)));
+    const okLatin = allowedLatin(p);
+
+    // 1. разместени абзаци: поредица от несъвпадащи
+    const mis = blocks.map((b) => ({ b, m: misfit((b.plain || '').trim(), strip(b.tr)) }));
+    const shifted = [];
+    for (let i = 0; i < mis.length; i++) {
+      if (mis[i].m <= 0.8) continue;
+      let k = 0; for (let j = Math.max(0, i - 3); j <= Math.min(mis.length - 1, i + 3); j++) if (mis[j].m > 0.8) k++;
+      if (k >= 3) shifted.push(mis[i].b); else if (mis[i].m > 1.2) flag(mis[i].b, 'Преводът не съвпада с оригинала по дължина или вид (реплика/въпрос) — може да липсва текст или да е от друг абзац.');
+    }
+    if (shifted.length) {
+      // целият участък между първия и последния съмнителен абзац в една група
+      const groups = [];
+      for (const b of shifted) {
+        const idx = p.blocks.indexOf(b), g = groups[groups.length - 1];
+        if (g && idx - g.to <= 6) g.to = idx; else groups.push({ from: idx, to: idx });
+      }
+      for (const g of groups) {
+        const ids = p.blocks.slice(g.from, g.to + 1).filter((b) => b.tr).map((b) => b.id);
+        add('shift', `Разместени преводи: ${ids.length} абзаца в „${titleOf(p.blocks[g.from])}“ имат превод от друг абзац. Трябва да се преведат наново.`, ids, { type: 'retranslate', ids });
+        ids.forEach((id) => flag(p.blocks.find((x) => x.id === id), 'Преводът е от друг абзац (разместване). Ще се преведе наново, ако натиснеш „Преведи наново разместените“.'));
+      }
+    }
+
+    // 2. латиница, повторени думи, руски букви, род на разказвача
+    const latin = [], doubles = [], russian = [], gender = [];
+    for (const b of blocks) {
+      const bg = strip(b.tr), en = b.plain || '';
+      if (/copyright|isbn|all rights reserved/i.test(en)) continue;
+      // латиница (без имена, които картата пази на латиница, чужди думи в курсив и чужд език с превод в скоби)
+      const italic = new Set();
+      for (const m of (b.tr || '').matchAll(/<t(\d+)>([^<]*)<\/t\1>/g)) for (const w of m[2].match(/[A-Za-zÀ-ÿ'’-]+/g) || []) italic.add(w.toLowerCase());
+      const lat = [];
+      for (const m of bg.matchAll(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*)*/g)) {
+        const after = bg.slice(m.index + m[0].length, m.index + m[0].length + 4);
+        if (/^[.,!?…]*\s*\(/.test(after)) continue;
+        const words = m[0].split(/\s+/).filter((w) => !okLatin.has(w.toLowerCase()) && !italic.has(w.toLowerCase()));
+        if (words.length) lat.push(words.join(' '));
+      }
+      if (lat.length) {
+        latin.push(b);
+        const inside = lat.some((w) => w.length <= 2);
+        flag(b, inside ? `Латинска буква в българска дума или английска дума: ${lat.slice(0, 4).join(', ')} — напиши я на кирилица.` : `Думи на латиница: ${lat.slice(0, 4).join(', ')} — преведи ги или ги напиши на кирилица.`);
+      }
+      // повторена дума („може би би могъл“ е правилно)
+      const dm = bg.match(/(?<!\p{L})(\p{L}{2,})\s+\1(?!\p{L})/iu);
+      if (dm && !CLITICS.has(dm[1].toLowerCase()) && !(dm[1].toLowerCase() === 'би' && /може\s+би\s+би/i.test(bg))) { doubles.push(b); flag(b, `Дума два пъти подред: „${dm[0]}“.`); }
+      // руски букви
+      if (/[ыэёЫЭЁ]/.test(bg)) { russian.push(b); flag(b, 'Руски букви (ы, э, ё) — вероятно руска дума.'); }
+      // род на разказвача в 1 лице
+      const g = narratorGender(p, titleOf(b));
+      if (g) {
+        const n = narration(bg);
+        const m = n.match(g === 'female' ? MASC : FEM);
+        if (m && !NOT_ADJ.has(m[2].toLowerCase())) { gender.push(b); flag(b, `Разказвачът е ${g === 'female' ? 'жена' : 'мъж'}, а тук пише „${m[0]}“ — провери рода.`); }
+      }
+    }
+    if (latin.length) add('latin', `Думи на латиница в превода: ${latin.length} абзаца.`, latin.map((b) => b.id));
+    if (doubles.length) add('double', `Дума два пъти подред: ${doubles.length} абзаца.`, doubles.map((b) => b.id));
+    if (russian.length) add('russian', `Руски букви: ${russian.length} абзаца.`, russian.map((b) => b.id));
+    if (gender.length) add('gender', `Възможно грешен род на разказвача: ${gender.length} абзаца.`, gender.map((b) => b.id));
+
+    // 3. имена, писани различно от картата (Соре/Сорай)
+    for (const c of (p.analysis && p.analysis.characters) || []) {
+      const enFirst = (c.name || '').split(' ')[0];
+      const bgFirst = (c.bg || '').split(' ').filter((w) => /^[А-Я]/.test(w))[0];
+      if (!enFirst || enFirst.length < 3 || !bgFirst || bgFirst.length < 3 || !/^[A-Z]/.test(enFirst)) continue;
+      const reEn = new RegExp(`(?<![A-Za-z])${enFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`);
+      const variants = new Map();
+      for (const b of blocks) {
+        if (!reEn.test(b.plain || '')) continue;
+        const bg = strip(b.tr);
+        if (bg.includes(bgFirst)) continue;
+        for (const w of bg.match(/[А-Я][а-яѝ]{2,}/g) || []) {
+          if (w === bgFirst || w[0] !== bgFirst[0] || w.startsWith(bgFirst) || bgFirst.startsWith(w)) continue; // „Лили“ от „Лилиан“ е галено име
+          if (lev(w, bgFirst) <= Math.max(1, Math.floor(bgFirst.length / 3))) {
+            const v = variants.get(w) || []; v.push(b.id); variants.set(w, v);
+          }
+        }
+      }
+      for (const [w, ids] of variants) {
+        if (ids.length < 2) continue;
+        add('name', `${c.name}: в ${ids.length} абзаца пише „${w}“ вместо „${bgFirst}“.`, ids, { type: 'replace', from: w, to: bgFirst });
+      }
+    }
+
+    // 4. термини от речника, които не са спазени (Centenaries -> Стотници, mate -> партньор)
+    for (const t of (p.analysis && p.analysis.terms) || []) {
+      if (!t.en || !t.bg || !/[а-я]/i.test(t.bg)) continue;
+      const word = t.bg.split(/[\s/(),]+/).filter((w) => /^[А-Яа-я]{4,}$/.test(w)).sort((a, b) => b.length - a.length)[0];
+      if (!word) continue;
+      const stem = word.toLowerCase().slice(0, Math.min(7, Math.max(4, word.length - 2)));
+      // „Descended“ (име на народ) да не съвпада с „descended the stairs“; „Mating bond“ и „mate“ — без значение главна/малка
+      const ci = !/^[A-Z]/.test(t.en) || /\s/.test(t.en);
+      const reEn = new RegExp(`(?<![A-Za-z])${t.en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, ci ? 'i' : '');
+      const miss = [], hit = [];
+      for (const b of blocks) {
+        if (!reEn.test(b.plain || '')) continue;
+        (strip(b.tr).toLowerCase().includes(stem) ? hit : miss).push(b);
+      }
+      const all = miss.length + hit.length;
+      if (miss.length >= 3 && miss.length >= all * 0.3) {
+        // при по-малко от половината често е синоним (смъртни/простосмъртни) -> само в отчета; при повече -> ⚠ на абзаците
+        const strong = miss.length >= all * 0.5;
+        add('term', `„${t.en}“ трябва да е „${t.bg}“, но в ${miss.length} от ${all} абзаца е преведено другояче.${strong ? '' : ' Може да е синоним — провери с „Замени навсякъде“ в редактора, ако искаш да е еднакво.'}`, miss.map((b) => b.id));
+        if (strong) miss.forEach((b) => flag(b, `Тук „${t.en}“ трябва да е „${t.bg}“ (по речника).`));
+      }
+    }
+
+    if (mark) apply(p, flags);
+    // „Наред е“ за същия текст -> не се брои
+    const flagged = [...flags.keys()].filter((id) => { const b = p.blocks.find((x) => x.id === id); return b && b.checkedOk !== b.tr; }).length;
+    p.check = { at: Date.now(), items, flagged };
+    return p.check;
+  }
+
+  // отбелязва абзаците; старите бележки от проверката, които вече не важат, се махат
+  function apply(p, flags) {
+    for (const b of p.blocks) {
+      const mine = b.note && b.note.startsWith(TAG);
+      if (flags.has(b.id)) {
+        if (b.st === 'flag' && b.note && !mine) continue; // бележка от превода (Google Translate и т.н.) остава
+        if (b.checkedOk === b.tr) continue; // натиснато „Наред е“ за същия текст
+        b.st = 'flag'; b.note = TAG + flags.get(b.id).join(' ');
+      } else if (mine) { b.st = 'done'; delete b.note; }
+    }
+  }
+
+  // Замени дума навсякъде (само цели думи, без да пипа маркерите)
+  function replaceAll(p, from, to) {
+    const re = new RegExp(`(?<!${L})${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${L})`, 'gu');
+    let n = 0;
+    for (const b of p.blocks) {
+      if (!b.tr) continue;
+      b.tr = b.tr.split(Book.MARK_RE).map((part, i) => (i % 2 ? part : part.replace(re, () => { n++; return to; }))).join('');
+    }
+    return n;
+  }
+
+  // Разместените абзаци -> за нов превод
+  function resetForRetranslation(p, ids) {
+    const set = new Set(ids);
+    for (const b of p.blocks) if (set.has(b.id)) { b.tr = ''; b.st = 'new'; delete b.note; delete b.checkedOk; }
+    return set.size;
+  }
+
+  return { run, replaceAll, resetForRetranslation, TAG };
+})();

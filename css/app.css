@@ -142,3 +142,6 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .tbl.names .nm-out { min-width: 140px; font-weight: 600; }
 .tag { font-size: 11px; background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 8px; }
 @media (max-width: 600px) { .tbl.names thead { display: none; } .tbl.names tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); } .tbl.names td { border: 0; padding: 2px; } }
+
+.check-list { margin: 6px 0 10px; padding-left: 20px; }
+.check-list li { margin: 6px 0; }

@@ -77,6 +77,7 @@ const Editor = (() => {
     main.querySelectorAll('[data-re]').forEach((b) => b.addEventListener('click', () => retranslate(b.dataset.re)));
     main.querySelectorAll('[data-ok]').forEach((b) => b.addEventListener('click', async () => {
       const blk = p.blocks.find((x) => x.id === b.dataset.ok); blk.st = 'done'; delete blk.note;
+      blk.checkedOk = blk.tr; // проверката да не го отбелязва пак, докато текстът не се промени
       await DB.putProject(p); renderChapters(); renderDoc();
     }));
   }

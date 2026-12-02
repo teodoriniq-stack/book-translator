@@ -156,6 +156,7 @@ const App = (() => {
           ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
             : ['review', 'decide'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
           <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
+          <button id="btnCheck" class="btn" ${pr.done && !running ? '' : 'disabled'} title="Търси разместени абзаци, латиница, повторени думи, грешен род, различно писани имена и термини. Не харчи лимит.">🔍 Провери превода</button>
           <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
         </div>
       </div>
@@ -177,6 +178,7 @@ const App = (() => {
         <button class="btn small" id="btnSeries">Свържи</button>
         ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
       </div>
+      ${p.check && !running ? checkPanel(p) : ''}
       ${p.status === 'review' && a ? nameReview(p) : ''}
       ${p.status === 'decide' ? decidePanel(p) : ''}
       ${a ? `
@@ -219,6 +221,28 @@ const App = (() => {
     on('#btnRun', () => { if (!Settings.get().key) return (location.hash = 'settings'); Pipeline.run(id); setTimeout(() => renderProject(id), 100); });
     on('#btnStop', () => { Pipeline.stop(id); UI.toast('Спирам след текущото парче…'); });
     on('#btnEdit', () => { location.hash = 'edit/' + id; });
+    on('#btnCheck', async () => {
+      const q = await Pipeline.load(id);
+      const r = Checker.run(q);
+      await DB.putProject(q);
+      UI.toast(r.items.length ? `Проверката намери ${r.flagged} абзаца за преглед` : 'Проверката не намери проблеми ✓', 5000);
+      renderProject(id);
+    });
+    v.querySelectorAll('[data-fix]').forEach((el) => el.addEventListener('click', async () => {
+      const q = await Pipeline.load(id);
+      const it = (q.check && q.check.items || [])[+el.dataset.fix];
+      if (!it || !it.fix) return;
+      if (it.fix.type === 'replace') {
+        const n = Checker.replaceAll(q, it.fix.from, it.fix.to);
+        UI.toast(`Заменено „${it.fix.from}“ → „${it.fix.to}“ на ${n} места`);
+      } else if (it.fix.type === 'retranslate') {
+        const n = Checker.resetForRetranslation(q, it.fix.ids);
+        UI.toast(`${n} абзаца ще се преведат наново, когато натиснеш „Продължи превода“`, 6000);
+      }
+      Checker.run(q);
+      await DB.putProject(q);
+      renderProject(id);
+    }));
     on('#btnDown', () => download(id));
     on('#btnExport', () => exportBook(id));
     on('#btnDel', async () => {
@@ -309,6 +333,21 @@ const App = (() => {
           <button class="btn" data-decide="wait">Изчакай</button></div>
       </div>
       <p class="small muted">Решението важи за тази книга. Можеш да го промениш с „Продължи“ по-късно.</p>
+    </div>`;
+  }
+  // отчет от „🔍 Провери превода“ (и от автоматичната проверка след всеки превод)
+  function checkPanel(p) {
+    const c = p.check;
+    const when = new Date(c.at).toLocaleString('bg', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+    if (!c.items.length) return `<div class="panel"><h3>🔍 Проверка на превода</h3><p class="ok">Няма открити проблеми. <span class="muted small">(${when})</span></p></div>`;
+    const btn = (it, i) => !it.fix ? ''
+      : it.fix.type === 'replace' ? ` <button class="btn small" data-fix="${i}">Замени навсякъде „${esc(it.fix.from)}“ → „${esc(it.fix.to)}“</button>`
+      : ` <button class="btn small primary" data-fix="${i}">Преведи наново разместените</button>`;
+    return `<div class="panel">
+      <h3>🔍 Проверка на превода <span class="muted small">(${when})</span></h3>
+      <ul class="check-list">${c.items.map((it, i) => `<li>${esc(it.text)}${btn(it, i)}</li>`).join('')}</ul>
+      <p class="small">Отбелязаните абзаци (${c.flagged}) са с ⚠ в <a href="#edit/${p.id}">„Преглед и редакция“</a>. Сложи отметка „само за преглед ⚠“, за да видиш само тях. Поправи ги или натисни „Наред е“.</p>
+      <p class="muted small">Проверката е автоматична и не харчи лимит. Може да отбележи и неща, които са наред — тогава просто натисни „Наред е“.</p>
     </div>`;
   }
   function bindDecide(p, id) {
