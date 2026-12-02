@@ -36,12 +36,15 @@ const Gemini = (() => {
       .map((m) => ({ id: m.name.replace(/^models\//, ''), label: m.displayName || m.name, out: m.outputTokenLimit }));
   }
 
-  // най-новият "flash" модел (добро качество + щедър безплатен лимит)
+  // най-новият "flash" модел (добро качество + щедър безплатен лимит).
+  // От Gemini 4 Google кръщава моделите на химични елементи; „hydrogen“ е наследникът на Flash
+  // и (към 12.2026) единственият Gemini 4 с безплатен лимит. Argon/Carbon/Neon са платени.
+  const FLASH = /flash|hydrogen/;
   function pickDefaults(models) {
     const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
     const stable = (id) => !/exp|preview|latest|\d{3,}/.test(id);
     const sort = (arr) => arr.sort((a, b) => ver(b.id) - ver(a.id) || stable(b.id) - stable(a.id));
-    const flash = sort(models.filter((m) => /flash/.test(m.id) && !/lite/.test(m.id)));
+    const flash = sort(models.filter((m) => FLASH.test(m.id) && !/lite/.test(m.id)));
     const lite = sort(models.filter((m) => /flash-lite/.test(m.id)));
     return { model: flash[0] && flash[0].id, fallback: (flash[1] || lite[0] || {}).id, ranked: [...flash, ...lite].map((m) => m.id) };
   }
