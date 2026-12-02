@@ -1,6 +1,6 @@
 // Интерфейс: библиотека, проект, речник, настройки.
 const Settings = {
-  defaults: { key: '', model: 'gemini-3.8-flash', fallbackModel: '', chunkWords: 5000, delay: 6, searchNames: true },
+  defaults: { key: '', model: 'gemini-3.8-flash', fallbackModel: '', chunkWords: 5000, delay: 6, searchNames: true, autoResume: false },
   get() { try { return { ...this.defaults, ...JSON.parse(localStorage.getItem('bt-settings') || '{}') }; } catch { return { ...this.defaults }; } },
   set(o) { localStorage.setItem('bt-settings', JSON.stringify({ ...this.get(), ...o })); },
 };
@@ -165,7 +165,7 @@ const App = (() => {
           ${pr.flagged ? ` · <a href="#edit/${id}" class="warn">⚠ ${pr.flagged} за преглед</a>` : ''}
           <span id="liveMsg" class="muted">${running ? esc(msg || 'Работя…') : ''}</span></div>
         ${running ? '<div id="liveTimer" class="small muted"></div>' : ''}
-        ${p.status === 'waiting' && p.resumeAt ? `<div class="notice">⏳ Лимитът се подновява около <b>${fmtTime(p.resumeAt)}</b> (след ${fmtLeft(p.resumeAt - Date.now())}). Ако страницата е отворена, преводът продължава сам. Или натисни „Продължи“ по-късно.</div>` : ''}
+        ${p.status === 'waiting' && p.resumeAt ? `<div class="notice">${waitText(p.resumeAt)}</div>` : ''}
         ${p.error ? `<div class="notice">${esc(p.error)}</div>` : ''}
         ${running ? '<p class="muted small">Можеш да ползваш други страници в този прозорец, но не затваряй раздела. Ако го затвориш — прогресът е запазен и продължаваш оттам, където спря.</p>' : ''}
         ${!Settings.get().key ? '<div class="notice">Липсва Gemini ключ — въведи го в <a href="#settings">Настройки</a>.</div>' : ''}
@@ -269,7 +269,13 @@ const App = (() => {
   }
 
   // ---------- време ----------
-  const fmtTime = (t) => new Date(t).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' }) + (new Date(t).toDateString() !== new Date().toDateString() ? ' утре' : '');
+  // текст за книга, която чака подновяване на лимита
+  function waitText(at) {
+    const auto = Settings.get().autoResume;
+    if (Date.now() >= at) return `✅ Лимитът вече е подновен. ${auto ? 'Ако страницата е отворена, преводът продължава сам до няколко минути.' : 'Натисни „▶ Продължи превода“, когато си готова.'}`;
+    return `⏳ Лимитът се подновява около <b>${fmtTime(at)}</b> (след ${fmtLeft(at - Date.now())}). ${auto ? 'Ако страницата е отворена, преводът продължава сам.' : 'Преводът <b>няма да тръгне сам</b>: натисни „▶ Продължи превода“, когато си готова. Дотогава можеш спокойно да редактираш или да пренесеш нов файл.'}`;
+  }
+  const fmtTime =(t) => new Date(t).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' }) + (new Date(t).toDateString() !== new Date().toDateString() ? ' утре' : '');
   function fmtLeft(ms) {
     if (!(ms > 0)) return 'малко';
     const m = Math.round(ms / 60000);
@@ -299,7 +305,7 @@ const App = (() => {
       <div class="grid2">
         <div><b>Продължи сега с по-лекия модел</b><p class="small">Flash-Lite има много по-голям дневен лимит. Преводът е малко по-обикновен, но родовете, имената и форматирането се пазят. Ще отнеме приблизително ${fmtLeft(chunks * 2 * 60000)}.</p>
           <button class="btn primary" data-decide="lite">Продължи с по-лекия модел</button></div>
-        <div><b>Изчакай добрите модели</b><p class="small">Лимитът се подновява около <b>${fmtTime(p.resumeAt || Pipeline.nextReset())}</b> (след ${fmtLeft((p.resumeAt || Pipeline.nextReset()) - Date.now())}). Ако страницата е отворена, преводът продължава сам.</p>
+        <div><b>Изчакай добрите модели</b><p class="small">${waitText(p.resumeAt || Pipeline.nextReset())}</p>
           <button class="btn" data-decide="wait">Изчакай</button></div>
       </div>
       <p class="small muted">Решението важи за тази книга. Можеш да го промениш с „Продължи“ по-късно.</p>
@@ -467,6 +473,7 @@ const App = (() => {
         <label class="field">Думи в едно парче <input id="sChunk" type="number" min="500" max="8000" step="250" value="${s.chunkWords}"> <span class="muted small">по-големи парчета = по-малко заявки към безплатния лимит; по-малки = по-сигурно</span></label>
         <label class="field">Пауза между заявките (сек.) <input id="sDelay" type="number" min="1" max="60" value="${s.delay}"></label>
         <label class="row-check"><input type="checkbox" id="sSearch" ${s.searchNames ? 'checked' : ''}> Търси в интернет как авторът произнася имената</label>
+        <label class="row-check"><input type="checkbox" id="sAuto" ${s.autoResume ? 'checked' : ''}> След „Изчакай“ продължавай превода сам, когато лимитът се поднови (ако страницата е отворена). Ако е изключено, чака ти да натиснеш „Продължи“.</label>
         <button class="btn" id="sSave">Запази</button>
       </div>`;
     const v = $('#view-settings');
@@ -479,7 +486,7 @@ const App = (() => {
     const save = () => {
       Settings.set({
         key: $('#sKey', v).value.trim(), model: $('#sModel', v).value, fallbackModel: $('#sFallback', v).value,
-        chunkWords: +$('#sChunk', v).value || 5000, delay: +$('#sDelay', v).value || 6, searchNames: $('#sSearch', v).checked,
+        chunkWords: +$('#sChunk', v).value || 5000, delay: +$('#sDelay', v).value || 6, searchNames: $('#sSearch', v).checked, autoResume: $('#sAuto', v).checked,
       });
     };
     const test = async () => {
@@ -552,7 +559,8 @@ const App = (() => {
     }, 1000);
     setInterval(async () => {
       for (const p of await DB.listProjects()) {
-        if (p.status === 'waiting' && p.resumeAt && Date.now() > p.resumeAt + 5 * 60000 && !Pipeline.isRunning(p.id)) Pipeline.run(p.id);
+        // само ако е включено в Настройки; иначе чака ти да натиснеш „Продължи“ (напр. след като пренесеш редактиран файл)
+        if (Settings.get().autoResume && p.status === 'waiting' && p.resumeAt && Date.now() > p.resumeAt + 5 * 60000 && !Pipeline.isRunning(p.id)) Pipeline.run(p.id);
       }
     }, 60000); // последните речници от общата библиотека
   }
