@@ -175,6 +175,48 @@ const Pipeline = (() => {
     return n;
   }
 
+  // Заглавия на глави („CHAPTER THIRTY“, „KAZHIMYR“) се превеждат еднакво без модела:
+  // „ГЛАВА ТРИДЕСЕТА“, „КАЗИМИР“ (иначе излизаха „ОСМА ГЛАВА“, „ТРИЙСЕТ“, „ЗЕВАПДЪР“)
+  const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
+  function enNumber(s) {
+    if (/^\d+$/.test(s)) return +s;
+    let n = 0;
+    for (const w of s.toLowerCase().split(/[\s-]+/).filter((x) => x && x !== 'and')) {
+      if (!(w in NUM)) return 0;
+      n = w === 'hundred' ? (n || 1) * 100 : n + NUM[w];
+    }
+    return n;
+  }
+  function bgOrdinal(n) {
+    const U = ['', 'първа', 'втора', 'трета', 'четвърта', 'пета', 'шеста', 'седма', 'осма', 'девета'];
+    const UC = ['', 'едно', 'две', 'три', 'четири', 'пет', 'шест', 'седем', 'осем', 'девет'];
+    const T = ['десета', 'единадесета', 'дванадесета', 'тринадесета', 'четиринадесета', 'петнадесета', 'шестнадесета', 'седемнадесета', 'осемнадесета', 'деветнадесета'];
+    const D = ['', '', 'двадесет', 'тридесет', 'четиридесет', 'петдесет', 'шестдесет', 'седемдесет', 'осемдесет', 'деветдесет'];
+    const below100 = (k) => (k < 10 ? U[k] : k < 20 ? T[k - 10] : k % 10 ? D[Math.floor(k / 10)] + ' и ' + U[k % 10] : D[k / 10] + 'а');
+    if (n < 1 || n > 199) return '';
+    if (n < 100) return below100(n);
+    if (n === 100) return 'стотна';
+    return 'сто ' + (n % 100 < 20 || n % 10 === 0 ? 'и ' : '') + below100(n % 100);
+  }
+  function fixHeadings(p, blocks) {
+    const names = new Map();
+    for (const c of (p.analysis || {}).characters || []) if (c.name && /[а-яА-Я]/.test(c.bg || '')) names.set(c.name.toUpperCase(), c.bg);
+    const caseLike = (src, bg) => (src === src.toUpperCase() ? bg.toUpperCase() : bg[0].toUpperCase() + bg.slice(1));
+    for (const b of blocks) {
+      const w = (b.src || '').match(/^((?:<t\d+>)*)([^<]*)((?:<\/t\d+>)*)$/); // само текст, евентуално целият в една рамка <tN>
+      if (!b.tr || b.st !== 'done' || !w) continue;
+      const put = (t) => { b.tr = w[1] + t + w[3]; };
+      const src = b.plain.trim();
+      if (src.length > 40) continue;
+      const m = src.match(/^chapter\s+([a-z0-9 -]+)$/i);
+      if (m) {
+        const n = enNumber(m[1].trim());
+        const ord = /^\d+$/.test(m[1].trim()) ? m[1].trim() : bgOrdinal(n);
+        if (ord) put(caseLike(src, 'глава ' + ord));
+      } else if (src === src.toUpperCase() && names.has(src)) put(names.get(src).toUpperCase());
+    }
+  }
+
   function makeChunks(p, words) {
     const chunks = [];
     let cur = [], wc = 0, curDoc = null;
@@ -369,6 +411,7 @@ const Pipeline = (() => {
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
+      fixHeadings(p, p.blocks);
       p.blocks.forEach((b) => { if (b.tr) b.tr = Punct.polish(b.tr); }); // със/във и познати грешни думи и във вече преведеното
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
@@ -397,6 +440,7 @@ const Pipeline = (() => {
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
         await patient(p, ctl, () => translateList(p, ch.filter((b) => b.st === 'new')));
         fixLatinNames(p, ch);
+        fixHeadings(p, ch);
         p._run.model = lastUsed || p._run.model;
         await DB.putProject(p);
         emit(p);
