@@ -278,7 +278,7 @@ const Pipeline = (() => {
     if (s.fallbackModel && s.fallbackModel !== s.model) {
       try {
         const res = await attempt(p, [b], null, s.fallbackModel);
-        if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; return; }
+        if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; if (lastUsed) b.mdl = lastUsed; return; }
       } catch (e) { if (!(e instanceof Gemini.BlockedError || e instanceof Gemini.TooLongError || e instanceof SyntaxError || e instanceof Gemini.QuotaError)) throw e; }
     }
     try {
@@ -330,7 +330,7 @@ const Pipeline = (() => {
     }
     const missing = [];
     for (const b of blocks) {
-      if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; delete b.note; } else missing.push(b);
+      if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; if (lastUsed) b.mdl = lastUsed; delete b.note; } else missing.push(b);
     }
     if (!missing.length) return;
     if (missing.length === blocks.length) {
@@ -471,7 +471,7 @@ const Pipeline = (() => {
   async function retranslateOne(p, b, extra) {
     const res = await attempt(p, [b], extra);
     if (!res.has(b.id)) throw new Error('Gemini не върна превод.');
-    b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; delete b.note;
+    b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; if (lastUsed) b.mdl = lastUsed; delete b.note;
     await DB.putProject(p);
     return b.tr;
   }
