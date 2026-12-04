@@ -109,6 +109,7 @@ const Checker = (() => {
       if (dm && !CLITICS.has(dm[1].toLowerCase()) && !(dm[1].toLowerCase() === 'би' && /може\s+би\s+би/i.test(bg))) { doubles.push(b); flag(b, `Дума два пъти подред: „${dm[0]}“.`); }
       // руски букви
       if (/[ыэёЫЭЁ]/.test(bg)) { russian.push(b); flag(b, 'Руски букви (ы, э, ё) — вероятно руска дума.'); }
+      if (/[\u0E00-\u0E7F\uAC00-\uD7AF\u1100-\u11FF\u3040-\u30FF\u4E00-\u9FFF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F]/.test(bg)) { russian.push(b); flag(b, 'Чужди знаци (тайландски, корейски и др.) вътре в дума — поправи думата.'); }
       // род на разказвача в 1 лице
       const g = narratorGender(p, titleOf(b));
       if (g) {
@@ -119,7 +120,7 @@ const Checker = (() => {
     }
     if (latin.length) add('latin', `Думи на латиница в превода: ${latin.length} абзаца.`, latin.map((b) => b.id));
     if (doubles.length) add('double', `Дума два пъти подред: ${doubles.length} абзаца.`, doubles.map((b) => b.id));
-    if (russian.length) add('russian', `Руски букви: ${russian.length} абзаца.`, russian.map((b) => b.id));
+    if (russian.length) add('russian', `Руски или чужди букви: ${russian.length} абзаца.`, russian.map((b) => b.id));
     if (gender.length) add('gender', `Възможно грешен род на разказвача: ${gender.length} абзаца.`, gender.map((b) => b.id));
 
     // 3. имена, писани различно от картата (Соре/Сорай)
