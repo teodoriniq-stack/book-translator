@@ -124,8 +124,11 @@ const Checker = (() => {
 
     // 3. имена, писани различно от картата (Соре/Сорай)
     for (const c of (p.analysis && p.analysis.characters) || []) {
-      const enFirst = (c.name || '').split(' ')[0];
-      const bgFirst = (c.bg || '').split(' ').filter((w) => /^[А-Я]/.test(w))[0];
+      // титлите („Master Vicolette“ / „Господарят Виколет“) не са част от името: иначе „Господарю“ излиза като грешка
+      const EN_T = /^(master|mistress|mr|mrs|ms|miss|dr|judge|lord|lady|sir|king|queen|prince|princess|captain|general|father|mother|uncle|aunt|saint|main)\.?$/i;
+      const BG_T = /^(господ\S*|г-н|г-жа|г-ца|госпожа|госпожица|д-р|съдия\S*|лорд\S*|лейди|сър|крал\S*|кралица\S*|принц\S*|капитан\S*|генерал\S*|баща|майка|чичо|леля|свет\S*|главн\S*)$/i;
+      const enFirst = (c.name || '').split(' ').filter((w) => !EN_T.test(w))[0];
+      const bgFirst = (c.bg || '').split(' ').filter((w) => /^[А-Я]/.test(w) && !BG_T.test(w))[0];
       if (!enFirst || enFirst.length < 3 || !bgFirst || bgFirst.length < 3 || !/^[A-Z]/.test(enFirst)) continue;
       const reEn = new RegExp(`(?<![A-Za-z])${enFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`);
       const variants = new Map();
