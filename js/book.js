@@ -277,6 +277,8 @@ const Book = (() => {
     for (const name of Object.keys(ep.zip.files)) {
       const f = ep.zip.files[name];
       if (name === 'mimetype' || f.dir) continue;
+      // рекламни/излишни файлове от сайтовете за книги („oceanofpdf.com“): .com/.exe и т.н. изглеждат като програми и Gmail спира писмото
+      if (/oceanofpdf/i.test(name) || /\.(com|exe|bat|cmd|scr|js|vbs|msi|lnk|pif)$/i.test(name)) continue;
       if (files[name] !== undefined) out.file(name, files[name]);
       else out.file(name, await f.async('uint8array'));
     }
