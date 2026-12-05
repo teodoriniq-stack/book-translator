@@ -6,6 +6,9 @@ const Pipeline = (() => {
 
   class NeedLiteError extends Error {}
   const isLite = (m) => /lite/.test(m || '');
+  // най-добрият модел за това пускане; всеки друг се смята за по-слаб и за него питаме първо
+  let best = '';
+  const isWeak = (m) => isLite(m) || (!!best && m !== best);
   let allowLite = true;
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
@@ -22,7 +25,7 @@ const Pipeline = (() => {
     const s = Settings.get();
     if (!s.key) throw new Error('Липсва Gemini ключ (Настройки).');
     let queue = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
-    if (!allowLite && !forceModel) queue = queue.filter((m) => !isLite(m));
+    if (!allowLite && !forceModel) queue = queue.filter((m) => !isWeak(m));
     const tried = [];
     let last, backups = false;
     while (queue.length) {
@@ -43,7 +46,7 @@ const Pipeline = (() => {
           if (e instanceof Gemini.ModelGoneError) {
             tried.push(m);
             const n = await replaceModel(m, e.suggested);
-            if (n && !tried.includes(n)) { m = n; continue; }
+            if (n && !tried.includes(n)) { if (m === best) best = n; m = n; continue; }
             break;
           }
           if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { last = e; break; }
@@ -52,12 +55,12 @@ const Pipeline = (() => {
       }
       if (!tried.includes(m)) tried.push(m);
       // основните са претоварени/изчерпани -> пробваме и други налични модели
-      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried)).filter((m) => allowLite || !isLite(m))); }
+      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried)).filter((m) => allowLite || !isWeak(m))); }
     }
     // добрите модели са изчерпали лимита си, а има по-лек -> питаме те
     if (!allowLite && !forceModel && last instanceof Gemini.QuotaError && last.daily) {
-      const lite = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isLite(m) && !Gemini.isExhausted(m)) : [];
-      if (lite.length) throw new NeedLiteError('Добрите модели изчерпаха дневния си лимит.');
+      const weak = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isWeak(m) && !Gemini.isExhausted(m)) : [];
+      if (weak.length) throw new NeedLiteError('quota');
     }
     throw last || new Error('Няма избран модел.');
   }
@@ -364,6 +367,7 @@ const Pipeline = (() => {
     // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Hydrogen).
     // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
     const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
+    best = has(want) ? want : (s.model || '');
     emit(p, 'Избирам свободен модел на Gemini…');
     if (has(want) && want !== s.model && !Gemini.isExhausted(want) && await Gemini.ping(s.key, want)) {
       probedAt = Date.now();
@@ -407,6 +411,7 @@ const Pipeline = (() => {
     const relock = async () => { if (document.visibilityState === 'visible' && running.has(id) && navigator.wakeLock) { try { lock = await navigator.wakeLock.request('screen'); } catch {} } };
     document.addEventListener('visibilitychange', relock);
     allowLite = p.allowLite !== false && p.allowLite !== undefined;
+    delete p.allowLite; // „Продължи с по-слаб модел“ важи само за това пускане; следващия път пак питаме
     lastUsed = ''; // иначе в началото се показва моделът от предишното пускане
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
@@ -451,7 +456,8 @@ const Pipeline = (() => {
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);
-      if (e instanceof NeedLiteError) { p.status = 'decide'; p.resumeAt = nextReset(); }
+      if (e instanceof NeedLiteError) { p.status = 'decide'; p.decideWhy = 'quota'; p.decideBest = best; p.resumeAt = nextReset(); }
+      else if (e instanceof Gemini.OverloadedError && !allowLite && best) { p.status = 'decide'; p.decideWhy = 'busy'; p.decideBest = best; p.resumeAt = Date.now() + 30 * 60000; }
       else if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }
       else if (e instanceof Gemini.QuotaError && e.daily) { p.status = 'waiting'; p.resumeAt = nextReset(); p.error = 'Безплатният дневен лимит на всички модели е изчерпан. Прогресът е запазен.'; }
       else { p.status = 'paused'; p.error = e.message || String(e); }
