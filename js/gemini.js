@@ -152,7 +152,10 @@ const Gemini = (() => {
     try {
       const body = { contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }], generationConfig: { maxOutputTokens: 20 } };
       const th = thinkingFor(model); if (th) body.generationConfig.thinkingConfig = th;
-      const r = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
+      const send = () => fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
+      let r = await send();
+      // моделът не приема настройката за мислене („invalid argument“) -> пробваме без нея, той сам по себе си работи
+      if (r.status === 400 && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; r = await send(); }
       if (r.status === 429) { const t = await r.text(); if (/PerDay|per day/i.test(t)) exhausted.set(model, Date.now()); }
       if (!r.ok) sick.set(model, Date.now());
       return r.ok;

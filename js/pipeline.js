@@ -24,7 +24,9 @@ const Pipeline = (() => {
   async function call(opts, forceModel) {
     const s = Settings.get();
     if (!s.key) throw new Error('Липсва Gemini ключ (Настройки).');
-    let queue = forceModel ? [forceModel] : [s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+    // най-добрият модел винаги е в опашката (иначе, ако в Настройки е останал друг модел, без разрешение за по-слаб
+    // опашката оставаше празна и излизаше „Няма избран модел“)
+    let queue = forceModel ? [forceModel] : [best, s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
     if (!allowLite && !forceModel) queue = queue.filter((m) => !isWeak(m));
     const tried = [];
     let last, backups = false;
@@ -62,6 +64,7 @@ const Pipeline = (() => {
       const weak = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isWeak(m) && !Gemini.isExhausted(m)) : [];
       if (weak.length) throw new NeedLiteError('quota');
     }
+    if (!last && !allowLite && !forceModel && best) throw new Gemini.OverloadedError(`Моделът ${best} не отговаря в момента.`);
     throw last || new Error('Няма избран модел.');
   }
 
