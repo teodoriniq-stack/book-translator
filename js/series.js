@@ -155,14 +155,36 @@ const Series = (() => {
     const a = p.analysis;
     a.characters = a.characters || []; a.terms = a.terms || [];
     const live = s.entries.filter((e) => !e.del);
-    for (const e of live.filter((x) => x.kind === 'c')) {
-      const names = [e.name, ...(e.aliases || [])].map(norm);
-      let c = a.characters.find((x) => names.includes(norm(x.name)) || (x.aliases || []).some((al) => names.includes(norm(al))));
+    // имена, които в поредицата са отделни записи (напр. прякорът „The Blood Knight“ освен „Kalel Lornhelm“)
+    const own = new Set(live.filter((x) => x.kind === 'c').map((x) => norm(x.name)));
+    // Свързване на записите с героите на книгата на три стъпки, за да не презапише прякор името на героя
+    // („Kalel Lornhelm“ с прякор „The Blood Knight“ ставаше „Кървавия рицар“):
+    // 1) същото име; 2) името на героя е друго име на записа; 3) прякор на героя е име на записа.
+    // Герой, който има свой запис в поредицата или вече е свързан, не се взима от друг запис.
+    const ents = live.filter((x) => x.kind === 'c');
+    const names = ents.map((e) => [e.name, ...(e.aliases || [])].map(norm));
+    const match = new Array(ents.length).fill(null);
+    const taken = new Set();
+    const free = (x) => !taken.has(x) && !own.has(norm(x.name));
+    const tests = [
+      (x, i) => !taken.has(x) && norm(x.name) === norm(ents[i].name),
+      (x, i) => free(x) && names[i].includes(norm(x.name)),
+      (x, i) => free(x) && (x.aliases || []).some((al) => names[i].includes(norm(al))),
+    ];
+    for (const t of tests) {
+      ents.forEach((e, i) => {
+        if (match[i]) return;
+        const c = a.characters.find((x) => t(x, i));
+        if (c) { match[i] = c; taken.add(c); }
+      });
+    }
+    ents.forEach((e, i) => {
+      let c = match[i];
       if (!c) { c = { name: e.name, aliases: e.aliases || [] }; a.characters.push(c); }
       Object.assign(c, { bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
       if (e.pron) { c.pron = e.pron; c.pronFound = true; }
       delete c.auto;
-    }
+    });
     for (const e of live.filter((x) => x.kind === 't')) {
       let t = a.terms.find((x) => norm(x.en) === norm(e.name));
       if (!t) { t = { en: e.name }; a.terms.push(t); }
