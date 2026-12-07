@@ -64,8 +64,13 @@ const Gemini = (() => {
   }
 
   // Едно извикване. Връща {text, finish, blocked}.
+  // счупени знаци (половин емоджи, управляващи символи) от книгата карат Gemini да върне „invalid argument“
+  const clean = (s) => (s || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
+
   async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300 }) {
     useKey(key);
+    prompt = clean(prompt); system = system && clean(system);
+    let fixes = 0; // опити да се поправи отговор „Request contains an invalid argument“
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       safetySettings: SAFETY,
@@ -126,7 +131,16 @@ const Gemini = (() => {
         throw new ModelGoneError(msg, sug[sug.length - 1]);
       }
       if (r.status === 400 && /API key/i.test(msg)) throw new Error('Gemini ключът е невалиден. Провери го в Настройки.');
-      throw new Error(`Gemini: ${msg}`);
+      // Общото „invalid argument“ не казва какво не харесва моделът: пробваме без настройката за мислене,
+      // после с по-малък таван за отговора (някои модели имат по-нисък), после без JSON схемата.
+      if (r.status === 400 && /invalid argument/i.test(msg) && fixes < 3) {
+        fixes++;
+        console.warn(`Gemini ${model}: ${msg} — опит ${fixes} с по-прости настройки`);
+        if (body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; continue; }
+        if (body.generationConfig.maxOutputTokens > 8192) { body.generationConfig.maxOutputTokens = 8192; continue; }
+        if (body.generationConfig.responseSchema) { delete body.generationConfig.responseSchema; continue; }
+      }
+      throw new Error(`Gemini (${model}): ${msg}`);
     }
   }
 
