@@ -47,7 +47,7 @@ const Pipeline = (() => {
       // наскоро претоварен модел -> първо другите, него накрая
       if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
-        if (tried.includes(m)) break;
+        if (tried.includes(m) || Gemini.isGone(m)) break; // спрян от Google модел не е „свършен лимит“
         if (Gemini.isExhausted(m)) { why[m] = 'quota'; last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
         try {
           const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });

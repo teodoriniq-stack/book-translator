@@ -14,8 +14,17 @@ const Gemini = (() => {
   const exhausted = new Map(); // модел -> кога е изчерпан дневният лимит
   const sick = new Map(); // модел -> кога е бил претоварен/не е отговорил
   const isSick = (m) => { const t = sick.get(m); return t && Date.now() - t < 20 * 60 * 1000; };
-  const gone = new Set(); // спрени от Google модели
-  const isExhausted = (m) => { if (gone.has(m)) return true; const t = exhausted.get(m); return t && Date.now() - t < 60 * 60 * 1000; };
+  const gone = new Set(); // спрени от Google модели (не е „свършен лимит“ — броим ги отделно)
+  const isGone = (m) => gone.has(m);
+  // Google подновява дневния лимит в полунощ калифорнийско време (10:00 българско).
+  function lastReset() {
+    const now = new Date();
+    const la = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    const mid = new Date(la); mid.setHours(0, 0, 0, 0);
+    return mid.getTime() + (now - la);
+  }
+  // изчерпан: до 1 час след отказа и никога след подновяването на лимита
+  const isExhausted = (m) => { if (gone.has(m)) return true; const t = exhausted.get(m); return !!t && Date.now() - t < 60 * 60 * 1000 && t >= lastReset(); };
   // Лимитите са на ключ: при нов ключ забравяме кои модели са били изчерпани/претоварени със стария.
   let curKey = null;
   function useKey(key) {
@@ -207,5 +216,5 @@ const Gemini = (() => {
   }
 
   const note = (text) => logReq({ k: 'сайт', ok: null, why: text });
-  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isSick, readLog, clearLog, note, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
+  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isGone, isSick, readLog, clearLog, note, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
 })();
