@@ -40,14 +40,15 @@ const Pipeline = (() => {
     let queue = forceModel ? [forceModel] : [best, s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
     if (!allowLite && !forceModel) queue = queue.filter((m) => !isWeak(m));
     const tried = [];
+    const why = {}; // модел -> 'busy' (претоварен) или 'quota' (свършил дневния лимит) — показва се в панела
     let last, backups = false;
     while (queue.length) {
       let m = queue.shift();
       // наскоро претоварен модел -> първо другите, него накрая
-      if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x))) { queue.push(m); continue; }
+      if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (tried.includes(m)) break;
-        if (Gemini.isExhausted(m)) { last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
+        if (Gemini.isExhausted(m)) { why[m] = 'quota'; last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
         try {
           const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });
           lastUsed = m;
@@ -62,20 +63,36 @@ const Pipeline = (() => {
             if (n && !tried.includes(n)) { if (m === best) best = n; m = n; continue; }
             break;
           }
-          if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { last = e; break; }
+          if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { why[m] = e instanceof Gemini.QuotaError ? 'quota' : 'busy'; last = e; break; }
           throw e;
         }
       }
       if (!tried.includes(m)) tried.push(m);
       // основните са претоварени/изчерпани -> пробваме и други налични модели
-      if (!queue.length && !forceModel && !backups) { backups = true; queue.push(...(await backupModels(s.key, tried)).filter((m) => allowLite || !isWeak(m))); }
+      if (!queue.length && !forceModel && !backups) {
+        backups = true;
+        if (!allowLite) {
+          // без разрешение за по-слаб: всички добри модели (и наскоро претоварените — накрая)
+          if (!modelList) await backupModels(s.key, tried);
+          const rest = [...good].filter((x) => !tried.includes(x) && !Gemini.isExhausted(x));
+          queue.push(...rest.filter((x) => !Gemini.isSick(x)), ...rest.filter((x) => Gemini.isSick(x)));
+        } else queue.push(...(await backupModels(s.key, tried)));
+      }
     }
-    // добрите модели са изчерпали лимита си, а има по-лек -> питаме те
-    if (!allowLite && !forceModel && last instanceof Gemini.QuotaError && last.daily) {
-      const weak = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isWeak(m) && !Gemini.isExhausted(m)) : [];
-      if (weak.length) throw new NeedLiteError('quota');
+    if (!allowLite && !forceModel) {
+      const reasons = Object.values(why);
+      // всички добри са свършили дневния лимит, а има по-слаб -> питаме те
+      if (reasons.length && reasons.every((r) => r === 'quota')) {
+        const weak = modelList ? Gemini.pickDefaults(modelList).ranked.filter((m) => isWeak(m) && !Gemini.isExhausted(m)) : [];
+        if (weak.length) { const e = new NeedLiteError('quota'); e.models = why; throw e; }
+      }
+      // поне един е само претоварен -> лимитът не е изчерпан, ще се опита пак по-късно
+      if (reasons.includes('busy') || (!last && best)) {
+        const e = new Gemini.OverloadedError(`Добрите модели са претоварени в момента (${Object.keys(why).join(', ') || best}).`);
+        e.models = why; throw e;
+      }
     }
-    if (!last && !allowLite && !forceModel && best) throw new Gemini.OverloadedError(`Моделът ${best} не отговаря в момента.`);
+    if (last) last.models = why;
     throw last || new Error('Няма избран модел.');
   }
 
@@ -471,7 +488,8 @@ const Pipeline = (() => {
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);
-      Gemini.note(`спрях „${(p.meta && p.meta.title) || ''}“: ${e instanceof NeedLiteError ? 'лимитът на основния модел свърши, питам те' : e.message || e}`);
+      Gemini.note(`спрях „${(p.meta && p.meta.title) || ''}“: ${e instanceof NeedLiteError ? 'лимитът на добрите модели свърши, питам те' : e.message || e}`);
+      p.decideModels = e.models || null; // за всеки добър модел: претоварен или свършил лимита
       if (e instanceof NeedLiteError) { p.status = 'decide'; p.decideWhy = 'quota'; p.decideBest = best; p.resumeAt = nextReset(); }
       else if (e instanceof Gemini.OverloadedError && !allowLite && best) { p.status = 'decide'; p.decideWhy = 'busy'; p.decideBest = best; p.resumeAt = Date.now() + 30 * 60000; }
       else if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }

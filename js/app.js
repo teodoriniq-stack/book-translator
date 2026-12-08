@@ -324,14 +324,16 @@ const App = (() => {
     const left = p.blocks.filter((b) => b.st === 'new').reduce((s, b) => s + b.plain.split(/\s+/).length, 0);
     const chunks = Math.max(1, Math.ceil(left / 5000));
     return `<div class="panel review" id="decide">
-      <h3>✋ ${p.decideWhy === 'busy' ? 'Добрите модели са претоварени вече над 20 минути' : 'Добрите модели изчерпаха днешния си безплатен лимит'}</h3>
+      <h3>✋ ${p.decideWhy === 'busy' ? 'Добрите модели са претоварени от много хора' : 'Добрите модели изчерпаха днешния си безплатен лимит'}</h3>
+      ${p.decideWhy === 'busy' ? '<p><b>Твоят лимит не е изчерпан.</b> Google отказва, защото моделите са претоварени в момента. Обикновено минава след 15–60 минути.</p>' : ''}
+      ${p.decideModels && Object.keys(p.decideModels).length ? `<ul class="small">${Object.entries(p.decideModels).map(([m, r]) => `<li><b>${esc(m)}</b>: ${r === 'quota' ? 'лимитът за днес свърши (подновява се в 10:00)' : 'претоварен — лимитът не е изчерпан'}</li>`).join('')}</ul>` : ''}
       <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите 3 поколения, напр. 3.8, 3.7, 3.6) — на тях сайтът минава сам, без да пита.</p>
       <p>Преведени са <b>${pr.pct}%</b>. Остават около ${chunks} ${chunks === 1 ? 'парче' : 'парчета'} (≈ ${left.toLocaleString('bg')} думи).</p>
       <p class="small">Спирам, за да не превеждам тайно с по-слаб модел — там преводът става по-машинен (буквален превод, грешен род, странни думи).</p>
       <div class="grid2">
         <div><b>Продължи сега с по-слаб модел</b><p class="small">Ползва по-стар Flash или Flash-Lite. По-бързо е, но преводът е по-обикновен; имената и форматирането се пазят. Ще отнеме приблизително ${fmtLeft(chunks * 2 * 60000)}.</p>
           <button class="btn primary" data-decide="lite">Продължи с по-слаб модел</button></div>
-        <div><b>Изчакай основния модел</b><p class="small">${waitText(p.resumeAt || Pipeline.nextReset())}</p>
+        <div><b>Изчакай добрите модели</b><p class="small">${p.decideWhy === 'busy' ? 'Натисни „Изчакай“, а след 30–60 минути — „▶ Продължи превода“. Сайтът първо пробва пак Hydrogen и другите добри модели.' : waitText(p.resumeAt || Pipeline.nextReset())}</p>
           <button class="btn" data-decide="wait">Изчакай</button></div>
       </div>
       <p class="small muted">Решението важи за тази книга. Можеш да го промениш с „Продължи“ по-късно.</p>
