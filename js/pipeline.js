@@ -6,9 +6,20 @@ const Pipeline = (() => {
 
   class NeedLiteError extends Error {}
   const isLite = (m) => /lite/.test(m || '');
-  // най-добрият модел за това пускане; всеки друг се смята за по-слаб и за него питаме първо
+  // най-добрият модел за това пускане
   let best = '';
-  const isWeak = (m) => isLite(m) || (!!best && m !== best);
+  // Добрите модели: най-новите 4 поколения Flash без lite (12.2026: Hydrogen, 3.8, 3.7, 3.6).
+  // Те превеждат добре и сайтът минава на тях сам, когато основният е претоварен или изчерпан.
+  // По-старите Flash и всички Flash-Lite са „по-слаби“ (машинен превод) — за тях първо питаме.
+  const GOOD_GENERATIONS = 4;
+  let good = new Set();
+  function setGood(models) {
+    const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+    const flash = Gemini.pickDefaults(models).ranked.filter((id) => !isLite(id));
+    const vers = [...new Set(flash.map(ver))].slice(0, GOOD_GENERATIONS);
+    good = new Set(flash.filter((id) => vers.includes(ver(id))));
+  }
+  const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
@@ -70,7 +81,7 @@ const Pipeline = (() => {
 
   let modelList = null;
   async function backupModels(key, exclude) {
-    try { if (!modelList) modelList = await Gemini.listModels(key); } catch { return []; }
+    try { if (!modelList) { modelList = await Gemini.listModels(key); setGood(modelList); } } catch { return []; }
     const ok = Gemini.pickDefaults(modelList).ranked.filter((id) => !exclude.includes(id) && !Gemini.isExhausted(id));
     const fresh = ok.filter((id) => !Gemini.isSick(id));
     const pick = [...fresh.filter((id) => !/lite/.test(id)).slice(0, 3), ...fresh.filter((id) => /lite/.test(id)).slice(0, 2)];
@@ -362,7 +373,7 @@ const Pipeline = (() => {
     if (s.key !== probedKey) { probedAt = 0; modelList = null; probedKey = s.key; }
     if (Date.now() - probedAt < 20 * 60 * 1000) return;
     let list;
-    try { list = await Gemini.listModels(s.key); } catch { return; }
+    try { list = await Gemini.listModels(s.key); setGood(list); } catch { return; }
     const d = Gemini.pickDefaults(list);
     const ranked = d.ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
     const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));

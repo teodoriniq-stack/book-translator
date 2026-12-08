@@ -324,11 +324,12 @@ const App = (() => {
     const left = p.blocks.filter((b) => b.st === 'new').reduce((s, b) => s + b.plain.split(/\s+/).length, 0);
     const chunks = Math.max(1, Math.ceil(left / 5000));
     return `<div class="panel review" id="decide">
-      <h3>✋ ${p.decideWhy === 'busy' ? `Основният модел (${esc(p.decideBest || '')}) е претоварен вече над 20 минути` : `Основният модел ${p.decideBest ? `(${esc(p.decideBest)}) ` : ''}изчерпа днешния си безплатен лимит`}</h3>
+      <h3>✋ ${p.decideWhy === 'busy' ? 'Добрите модели са претоварени вече над 20 минути' : 'Добрите модели изчерпаха днешния си безплатен лимит'}</h3>
+      <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите 3 поколения, напр. 3.8, 3.7, 3.6) — на тях сайтът минава сам, без да пита.</p>
       <p>Преведени са <b>${pr.pct}%</b>. Остават около ${chunks} ${chunks === 1 ? 'парче' : 'парчета'} (≈ ${left.toLocaleString('bg')} думи).</p>
       <p class="small">Спирам, за да не превеждам тайно с по-слаб модел — там преводът става по-машинен (буквален превод, грешен род, странни думи).</p>
       <div class="grid2">
-        <div><b>Продължи сега с по-слаб модел</b><p class="small">Ползва резервния модел (по-стар Flash или Flash-Lite). По-бързо е, но преводът е по-обикновен; имената и форматирането се пазят. Ще отнеме приблизително ${fmtLeft(chunks * 2 * 60000)}.</p>
+        <div><b>Продължи сега с по-слаб модел</b><p class="small">Ползва по-стар Flash или Flash-Lite. По-бързо е, но преводът е по-обикновен; имената и форматирането се пазят. Ще отнеме приблизително ${fmtLeft(chunks * 2 * 60000)}.</p>
           <button class="btn primary" data-decide="lite">Продължи с по-слаб модел</button></div>
         <div><b>Изчакай основния модел</b><p class="small">${waitText(p.resumeAt || Pipeline.nextReset())}</p>
           <button class="btn" data-decide="wait">Изчакай</button></div>
