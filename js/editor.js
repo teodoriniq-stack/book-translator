@@ -85,6 +85,9 @@ const Editor = (() => {
     }));
   }
 
+  // Google Преводач в нов прозорец с английския текст на абзаца (без ключ и без лимит; Google приема до ~5000 знака)
+  const gtLink = (text) => 'https://translate.google.com/?sl=en&tl=bg&op=translate&text=' + encodeURIComponent((text || '').slice(0, 5000));
+
   function renderDoc() {
     const blocks = p.blocks.filter((b) => b.d === docIdx && (!onlyFlag || b.st === 'flag'));
     const d = p.docs[docIdx] || {};
@@ -100,7 +103,8 @@ const Editor = (() => {
             ${b.st === 'new' ? '' : '<button class="btn small primary hidden" data-save title="Запази поправката (или Ctrl+Enter)">✓ Запази</button>'}
             ${b.note ? `<div class="note">⚠ ${esc(b.note)} <button class="link" data-ok="${b.id}">Наред е</button></div>` : ''}
           </div>
-          <div class="tools"><button title="Преведи отново този абзац" data-re="${b.id}">↻</button></div>
+          <div class="tools"><button title="Преведи отново този абзац" data-re="${b.id}">↻</button>
+            <a class="gt" href="${gtLink(b.plain)}" target="_blank" rel="noopener" title="Отвори абзаца в Google Преводач">G</a></div>
         </div>`).join('') || '<p class="muted">Няма абзаци за показване.</p>'}</div>`;
     const main = $('#editorMain');
     $('#edDown', main).addEventListener('click', () => App.download(p.id));
