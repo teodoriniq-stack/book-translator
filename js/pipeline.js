@@ -101,7 +101,7 @@ const Pipeline = (() => {
     const text = all.length <= MAX ? all : all.slice(0, MAX * 0.75) + '\n[…]\n' + all.slice(-MAX * 0.25);
     let a = {};
     try {
-      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768 });
+      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768, tag: 'анализ' });
       if (!r.blocked) { a = Gemini.parseJSON(r.text); a.ok = true; }
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e; // връзка/лимит -> опитваме пак по-късно, не продължаваме без карта на героите
@@ -125,7 +125,7 @@ const Pipeline = (() => {
     if (names.length && Settings.get().searchNames !== false) {
       emit(p, 'Търся в интернет как авторът произнася имената…');
       try {
-        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192 });
+        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена' });
         const arr = Gemini.parseJSON(r.text);
         for (const it of Array.isArray(arr) ? arr : []) {
           const c = a.characters.find((x) => x.name.toLowerCase() === String(it.source || '').toLowerCase());
@@ -148,7 +148,7 @@ const Pipeline = (() => {
     const en = enFile ? await textOf(enFile) : null;
     const cut = (t, n) => (t.length <= n ? t : t.slice(0, n * 0.7) + '\n[…]\n' + t.slice(-n * 0.3));
     const s = Series.get(seriesKey);
-    const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildOfficial(s.name, cut(bg.text, en ? 330000 : 500000), en ? cut(en.text, 250000) : ''), json: true, temperature: 0.1, maxTokens: 65536 });
+    const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildOfficial(s.name, cut(bg.text, en ? 330000 : 500000), en ? cut(en.text, 250000) : ''), json: true, temperature: 0.1, maxTokens: 65536, tag: 'поредица' });
     if (r.blocked) throw new Error('Gemini отказа да обработи книгата. Опитай с резервния модел или с TXT.');
     const data = Gemini.parseJSON(r.text);
     const entries = (data.entries || []).filter((e) => e && e.name && e.bg).map((e) => ({ ...e, kind: e.kind === 'c' ? 'c' : 't', src: 'official' }));
@@ -261,7 +261,7 @@ const Pipeline = (() => {
     const r = await call({
       system: Prompts.translateSystem,
       prompt: Prompts.buildTranslate(p, blocks, contextFor(p, blocks[0]), chapter, extra),
-      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(8192, words * 6)),
+      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(8192, words * 6)), tag: `превод, ${words} думи`,
     }, forceModel);
     if (r.blocked) throw new Gemini.BlockedError('blocked');
     if (r.finish === 'MAX_TOKENS') throw new Gemini.TooLongError('too long');
@@ -424,6 +424,7 @@ const Pipeline = (() => {
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
+      Gemini.note(`пускам „${(p.meta && p.meta.title) || ''}“ (${progress(p).pct}%)${allowLite ? ', разрешен по-слаб модел' : ''}`);
       await chooseModel(p);
       if (!p.analysis || (!p.analysis.ok && !(p.analysis.characters || []).length)) {
         p._run = { phase: 'analysis', t0: Date.now() };
@@ -459,6 +460,7 @@ const Pipeline = (() => {
       p.status = ctl.stop ? 'paused' : (pr.done === pr.total ? 'done' : 'paused');
     } catch (e) {
       console.error(e);
+      Gemini.note(`спрях „${(p.meta && p.meta.title) || ''}“: ${e instanceof NeedLiteError ? 'лимитът на основния модел свърши, питам те' : e.message || e}`);
       if (e instanceof NeedLiteError) { p.status = 'decide'; p.decideWhy = 'quota'; p.decideBest = best; p.resumeAt = nextReset(); }
       else if (e instanceof Gemini.OverloadedError && !allowLite && best) { p.status = 'decide'; p.decideWhy = 'busy'; p.decideBest = best; p.resumeAt = Date.now() + 30 * 60000; }
       else if (e instanceof Gemini.OverloadedError) { p.status = 'paused'; p.error = 'Gemini е претоварен вече дълго време. Прогресът е запазен — натисни „Продължи“ малко по-късно.'; }
@@ -487,7 +489,7 @@ const Pipeline = (() => {
 
   async function lookup(phrase, sentence, meta) {
     const isBg = /[Ѐ-ӿ]/.test(phrase);
-    const r = await call({ prompt: Prompts.buildLookup(phrase, sentence, meta, isBg), temperature: 0.3, maxTokens: 2048 });
+    const r = await call({ prompt: Prompts.buildLookup(phrase, sentence, meta, isBg), temperature: 0.3, maxTokens: 2048, tag: 'речник' });
     if (r.blocked) throw new Error('Gemini отказа да обясни този израз.');
     return r.text;
   }

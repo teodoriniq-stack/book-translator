@@ -334,6 +334,7 @@ const App = (() => {
           <button class="btn" data-decide="wait">Изчакай</button></div>
       </div>
       <p class="small muted">Решението важи за тази книга. Можеш да го промениш с „Продължи“ по-късно.</p>
+      <details class="small"><summary>Какво отговори Google днес?</summary><p>${logSummary()}</p><p><a href="#settings">Целият дневник: Настройки → 5</a></p></details>
     </div>`;
   }
   // отчет от „🔍 Провери превода“ (и от автоматичната проверка след всеки превод)
@@ -468,6 +469,41 @@ const App = (() => {
     $('#gImport', v).addEventListener('change', async (e) => { try { Glossary.import(await e.target.files[0].text()); UI.toast('Речникът е внесен'); renderGlossary(); } catch { UI.toast('Файлът не е валиден речник.'); } });
   }
 
+  // ---------- Дневник на заявките към Gemini ----------
+  const dayStart = () => Pipeline.nextReset() - 24 * 3600 * 1000; // последното подновяване на лимита (~10:00)
+  // кратко обобщение за днес по модел: {model: {ok, bad, why:{…}, inTok}}
+  function logToday() {
+    const from = dayStart(), by = {};
+    for (const e of Gemini.readLog()) {
+      if (e.t < from || !e.m) continue;
+      const x = by[e.m] || (by[e.m] = { ok: 0, bad: 0, why: {}, inTok: 0 });
+      if (e.ok) { x.ok++; x.inTok += e.in || 0; } else { x.bad++; x.why[e.why] = (x.why[e.why] || 0) + 1; }
+    }
+    return by;
+  }
+  function logSummary() {
+    const by = logToday();
+    const ms = Object.keys(by);
+    if (!ms.length) return 'Днес (след подновяването на лимита) още няма заявки към Gemini.';
+    return ms.map((m) => {
+      const x = by[m];
+      const why = Object.entries(x.why).map(([w, n]) => `${w} ×${n}`).join(', ');
+      return `<b>${esc(m)}</b>: ${x.ok + x.bad} заявки — ${x.ok} успешни${x.bad ? `, ${x.bad} отказани (${esc(why)})` : ''}${x.inTok ? ` · изпратен текст ≈ ${Math.round(x.inTok / 1000)} хил. токена` : ''}`;
+    }).join('<br>');
+  }
+  function logPanel() {
+    const rows = Gemini.readLog().slice(-100).reverse();
+    const fmt = (t) => new Date(t).toLocaleString('bg', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return `<h3>5. Дневник на заявките към Gemini</h3>
+      <p class="small">Всяка заявка се брои в дневния лимит — и пробите, и неуспешните опити. Тук се вижда какво е отговорил Google. Пази се само в този браузър, без ключа и без текста на книгата.</p>
+      <p class="small"><b>Днес</b> (от ${fmtTime(dayStart())}):<br>${logSummary()}</p>
+      <button class="btn small" data-log="refresh">Обнови</button> <button class="btn small" data-log="copy">Копирай за Claude</button> <button class="link small" data-log="clear">Изчисти</button>
+      ${rows.length ? `<div class="log-wrap"><table class="log small"><tr><th>Кога</th><th>Модел</th><th>Какво</th><th>Резултат</th><th>Текст (токени)</th></tr>
+      ${rows.map((e) => `<tr class="${e.ok === null ? 'note' : e.ok ? 'ok' : 'warn'}"><td>${fmt(e.t)}</td><td>${esc(e.m || '')}</td><td>${esc(e.k || '')}</td>
+        <td>${e.ok === null ? '' : e.ok ? '✓ ' : '✕ '}${esc(e.why || '')}${e.msg ? `<details><summary>подробно</summary>${esc(e.msg)}${e.q ? `<br><i>${esc(e.q)}</i>` : ''}</details>` : ''}</td>
+        <td>${e.in ? `${e.in.toLocaleString('bg')} → ${(e.out || 0).toLocaleString('bg')}` : ''}</td></tr>`).join('')}</table></div>` : ''}`;
+  }
+
   // ---------- Настройки ----------
   async function renderSettings() {
     const s = Settings.get();
@@ -515,7 +551,8 @@ const App = (() => {
         <label class="row-check"><input type="checkbox" id="sSearch" ${s.searchNames ? 'checked' : ''}> Търси в интернет как авторът произнася имената</label>
         <label class="row-check"><input type="checkbox" id="sAuto" ${s.autoResume ? 'checked' : ''}> След „Изчакай“ продължавай превода сам, когато лимитът се поднови (ако страницата е отворена). Ако е изключено, чака ти да натиснеш „Продължи“.</label>
         <button class="btn" id="sSave">Запази</button>
-      </div>`;
+      </div>
+      <div class="panel" id="reqlog">${logPanel()}</div>`;
     const v = $('#view-settings');
     const fillModels = (models) => {
       const cur = Settings.get();
@@ -547,6 +584,15 @@ const App = (() => {
     };
     $('#sTest', v).addEventListener('click', async () => { save(); await test(); });
     $('#sSave', v).addEventListener('click', () => { save(); UI.toast('Запазено'); });
+    $('#reqlog', v).addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-log]');
+      if (!b) return;
+      if (b.dataset.log === 'clear' && confirm('Да изтрия ли дневника на заявките?')) Gemini.clearLog();
+      if (b.dataset.log === 'copy') {
+        try { await navigator.clipboard.writeText(JSON.stringify(Gemini.readLog().slice(-150))); UI.toast('Дневникът е копиран — постави го в чата'); } catch { UI.toast('Не успях да копирам'); }
+      }
+      $('#reqlog', v).innerHTML = logPanel();
+    });
     $('#sForget', v).addEventListener('click', async () => {
       const r = await UI.modal(`<h3>Да изчистя ли този браузър?</h3><p>Ще изтрия от <b>това устройство</b> Gemini ключа, настройките и всички книги и преводи. Ключът ти в Google остава и можеш да го поставиш пак по всяко време. Речниците на поредиците остават в общата онлайн библиотека.</p><p class="small">Ако искаш да запазиш някоя книга, първо я пренеси („📤 Пренеси на друго устройство“).</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Изтрий всичко тук</button></div>`);
       if (r.v !== 'yes') return;

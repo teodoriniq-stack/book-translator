@@ -27,6 +27,28 @@ const Gemini = (() => {
   let lastCall = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Дневник на заявките (само в този браузър): кога, към кой модел, какво отговори Google и колко текст изхарчи.
+  // Без ключа и без текста на книгата.
+  const LOGKEY = 'bt-reqlog';
+  const readLog = () => { try { return JSON.parse(localStorage.getItem(LOGKEY)) || []; } catch { return []; } };
+  function logReq(e) {
+    try { const a = readLog(); a.push({ t: Date.now(), ...e }); localStorage.setItem(LOGKEY, JSON.stringify(a.slice(-500))); } catch {}
+  }
+  const clearLog = () => localStorage.removeItem(LOGKEY);
+  // кратко обяснение на отговора на Google
+  function whyOf(status, msg, j) {
+    const q = ((j && j.error && j.error.details) || []).flatMap((d) => (d.violations || []).map((v) => v.quotaId || '')).filter(Boolean);
+    if (status === 429) {
+      const day = q.some((x) => /PerDay/i.test(x)) || /per day|daily/i.test(msg);
+      const tok = q.some((x) => /Token/i.test(x)) || /token/i.test(msg);
+      return { why: (day ? 'лимит за деня' : 'лимит за минута') + (tok ? ' (количество текст)' : ' (брой заявки)'), q: q.join(', ') };
+    }
+    if (status === 503 || /high demand|overloaded/i.test(msg)) return { why: 'претоварен' };
+    if (status === 400) return { why: 'невалидна заявка' };
+    if (status >= 500) return { why: 'грешка при Google' };
+    return { why: 'грешка ' + status };
+  }
+
   async function throttle(delaySec) {
     const wait = lastCall + delaySec * 1000 - Date.now();
     if (wait > 0) await sleep(wait);
@@ -67,7 +89,7 @@ const Gemini = (() => {
   // счупени знаци (половин емоджи, управляващи символи) от книгата карат Gemini да върне „invalid argument“
   const clean = (s) => (s || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
 
-  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300 }) {
+  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300, tag = 'заявка' }) {
     useKey(key);
     prompt = clean(prompt); system = system && clean(system);
     let fixes = 0; // опити да се поправи отговор „Request contains an invalid argument“
@@ -97,7 +119,8 @@ const Gemini = (() => {
           j = await r.json().catch(() => ({}));
         } finally { clearTimeout(timer); }
       } catch (e) {
-        if (e.name === 'AbortError') { sick.set(model, Date.now()); throw new OverloadedError(`Моделът ${model} не отговори навреме.`); }
+        if (e.name === 'AbortError') { logReq({ m: model, k: tag, ok: false, why: `не отговори за ${timeoutSec} сек.` }); sick.set(model, Date.now()); throw new OverloadedError(`Моделът ${model} не отговори навреме.`); }
+        logReq({ m: model, k: tag, ok: false, why: 'няма връзка' });
         if (++tries > 5) throw new Error('Няма връзка с интернет или Gemini не отговаря.');
         await sleep(5000 * tries); continue;
       }
@@ -106,9 +129,12 @@ const Gemini = (() => {
         const c = (j.candidates || [])[0];
         const finish = c && c.finishReason;
         const text = c && c.content && c.content.parts ? c.content.parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('') : '';
+        const u = j.usageMetadata || {};
+        logReq({ m: model, k: tag, ok: true, why: finish && finish !== 'STOP' ? 'край: ' + finish : 'успех', in: u.promptTokenCount, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
         return { text, finish, blocked: !!pf || BLOCK_REASONS.has(finish) || (!c && !text) };
       }
       const msg = (j.error && j.error.message) || `HTTP ${r.status}`;
+      logReq({ m: model, k: tag, ok: false, code: r.status, ...whyOf(r.status, msg, j), msg: msg.slice(0, 300) });
       if (r.status === 400 && body.generationConfig.thinkingConfig && /think/i.test(msg)) { delete body.generationConfig.thinkingConfig; continue; }
       if (r.status === 429) {
         const details = (j.error && j.error.details) || [];
@@ -152,14 +178,23 @@ const Gemini = (() => {
     try {
       const body = { contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }], generationConfig: { maxOutputTokens: 20 } };
       const th = thinkingFor(model); if (th) body.generationConfig.thinkingConfig = th;
-      const send = () => fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
-      let r = await send();
+      const send = async () => {
+        const r = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
+        const j = await r.json().catch(() => ({}));
+        const msg = (j.error && j.error.message) || '';
+        logReq(r.ok ? { m: model, k: 'проба', ok: true, why: 'успех' } : { m: model, k: 'проба', ok: false, code: r.status, ...whyOf(r.status, msg, j), msg: msg.slice(0, 300) });
+        return { r, j, msg };
+      };
+      let { r, j, msg } = await send();
       // моделът не приема настройката за мислене („invalid argument“) -> пробваме без нея, той сам по себе си работи
-      if (r.status === 400 && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; r = await send(); }
-      if (r.status === 429) { const t = await r.text(); if (/PerDay|per day/i.test(t)) exhausted.set(model, Date.now()); }
+      if (r.status === 400 && body.generationConfig.thinkingConfig) { delete body.generationConfig.thinkingConfig; ({ r, j, msg } = await send()); }
+      if (r.status === 429 && /лимит за деня/.test(whyOf(429, msg, j).why)) exhausted.set(model, Date.now());
       if (!r.ok) sick.set(model, Date.now());
       return r.ok;
-    } catch { sick.set(model, Date.now()); return false; } finally { clearTimeout(timer); }
+    } catch (e) {
+      logReq({ m: model, k: 'проба', ok: false, why: e.name === 'AbortError' ? `не отговори за ${sec} сек.` : 'няма връзка' });
+      sick.set(model, Date.now()); return false;
+    } finally { clearTimeout(timer); }
   }
 
   function parseJSON(text) {
@@ -171,5 +206,6 @@ const Gemini = (() => {
     throw new SyntaxError('Неразбираем отговор');
   }
 
-  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isSick, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
+  const note = (text) => logReq({ k: 'сайт', ok: null, why: text });
+  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isSick, readLog, clearLog, note, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
 })();

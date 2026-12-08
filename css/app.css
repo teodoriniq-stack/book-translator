@@ -151,3 +151,11 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .search-hits .hit:hover { background: rgba(0,0,0,.04); }
 .search-hits mark, .row mark { background: #ffe58a; color: inherit; padding: 0 1px; }
 .row.found { outline: 3px solid #e8b931; outline-offset: 2px; transition: outline-color .5s; }
+
+/* дневник на заявките към Gemini */
+.log-wrap { max-height: 420px; overflow: auto; margin-top: 10px; }
+table.log { width: 100%; border-collapse: collapse; }
+table.log th, table.log td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eee3d8; vertical-align: top; }
+table.log tr.warn td { background: #fbeeea; }
+table.log tr.note td { color: #7a6a5c; font-style: italic; }
+table.log details summary { cursor: pointer; color: #8a4a3a; }
