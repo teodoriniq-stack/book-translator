@@ -88,8 +88,10 @@ main:has(#view-editor:not(.hidden)) { max-width: 1500px; }
 .tr { outline: none; border-radius: 4px; padding: 0 4px; margin: 0 -4px; }
 .tr[contenteditable=true]:focus { background: #fff; box-shadow: 0 0 0 2px var(--accent-soft); }
 .note { font: 12.5px var(--sans); color: var(--warn); margin-top: 6px; }
-.tools button { background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 16px; opacity: 0; }
-.row:hover .tools button { opacity: 1; } .tools button:hover { color: var(--accent); }
+.tools { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tools button, .tools .gt { background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 16px; opacity: 0; }
+.tools .gt { font: 700 14px var(--sans); text-decoration: none; }
+.row:hover .tools button, .row:hover .tools .gt { opacity: 1; } .tools button:hover, .tools .gt:hover { color: var(--accent); }
 .fm-i { font-style: italic; } .fm-b { font-weight: 600; } .fm-u { text-decoration: underline; }
 .fm-a { color: var(--accent); } .fm-sup { vertical-align: super; font-size: .75em; } .fm-small { font-size: .85em; }
 .fx { color: #c9bba8; font-size: .8em; user-select: none; }
@@ -124,7 +126,8 @@ main:has(#view-editor:not(.hidden)) { max-width: 1500px; }
   .proj-head .actions .btn { flex: 1 1 100%; justify-content: center; }
   .tbl { font-size: 13px; } .tbl th:nth-child(4), .tbl td:nth-child(4) { display: none; }
   .row { font-size: 15px; padding: 10px 4px; }
-  .tools button { opacity: 1; }
+  .tools button, .tools .gt { opacity: 1; }
+  .tools { flex-direction: row; justify-content: flex-end; gap: 14px; }
 }
 
 .series-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; }
@@ -151,3 +154,11 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
 .search-hits .hit:hover { background: rgba(0,0,0,.04); }
 .search-hits mark, .row mark { background: #ffe58a; color: inherit; padding: 0 1px; }
 .row.found { outline: 3px solid #e8b931; outline-offset: 2px; transition: outline-color .5s; }
+
+/* дневник на заявките към Gemini */
+.log-wrap { max-height: 420px; overflow: auto; margin-top: 10px; }
+table.log { width: 100%; border-collapse: collapse; }
+table.log th, table.log td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eee3d8; vertical-align: top; }
+table.log tr.warn td { background: #fbeeea; }
+table.log tr.note td { color: #7a6a5c; font-style: italic; }
+table.log details summary { cursor: pointer; color: #8a4a3a; }
