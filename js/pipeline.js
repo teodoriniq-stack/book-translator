@@ -232,6 +232,18 @@ const Pipeline = (() => {
     if (n === 100) return 'стотна';
     return 'сто ' + (n % 100 < 20 || n % 10 === 0 ? 'и ' : '') + below100(n % 100);
   }
+  // Плейлистът (песни и изпълнители) остава както е в оригинала: не се превежда.
+  // От заглавие „Playlist“/„Soundtrack“ до следващото заглавие или до края на файла (раздела).
+  const PLAYLIST_RE = /^\s*(?:the\s+|book\s+|official\s+)?(?:play\s*-?\s*list|soundtrack)\b[^.!?]{0,40}$/i;
+  function keepPlaylist(p) {
+    let inPl = false, d = -1, n = 0;
+    for (const b of p.blocks) {
+      const plain = (b.plain || '').trim();
+      if (PLAYLIST_RE.test(plain)) { inPl = true; d = b.d; n = 0; }
+      else if (inPl && (b.d !== d || b.h || ++n > 300)) inPl = false;
+      if (inPl && b.st !== 'edited') { b.tr = b.src; b.st = 'done'; b.mdl = 'оригинал'; delete b.note; }
+    }
+  }
   function fixHeadings(p, blocks) {
     const names = new Map();
     for (const c of (p.analysis || {}).characters || []) if (c.name && /[а-яА-Я]/.test(c.bg || '')) names.set(c.name.toUpperCase(), c.bg);
@@ -446,6 +458,7 @@ const Pipeline = (() => {
     lastUsed = ''; // иначе в началото се показва моделът от предишното пускане
     try {
       p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
+      keepPlaylist(p); // плейлистът остава на английски
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
       fixHeadings(p, p.blocks);
       p.blocks.forEach((b) => { if (b.tr) b.tr = Punct.polish(b.tr); }); // със/във и познати грешни думи и във вече преведеното
