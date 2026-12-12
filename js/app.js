@@ -427,14 +427,15 @@ const App = (() => {
     });
   }
 
-  // Име на файла само с латиница („Автор - Заглавие“): кирилицата се показва като %D0%92… на телефона
+  // Име на файла само с латиница и без интервали („Автор_-_Заглавие_BG.epub“): кирилицата и интервалите се показват като %D0%92…/%20 на телефона
   const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sht', ъ: 'a', ь: 'y', ю: 'yu', я: 'ya' };
   const latin = (s) => String(s || '').replace(/[а-яА-Я]/g, (c) => { const l = LAT[c.toLowerCase()] || ''; return c === c.toLowerCase() ? l : l.charAt(0).toUpperCase() + l.slice(1); });
   function fileBase(p) {
     const m = p.meta || {};
     const author = (m.author || '').includes(',') ? m.author.split(',').map((x) => x.trim()).reverse().join(' ') : (m.author || '');
     const title = m.title || p.fileName.replace(/\.(epub|txt)$/i, '');
-    const s = latin((author ? author + ' - ' : '') + title).replace(/[^\x20-\x7E]/g, '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+    // без интервали: телефонът (iPhone) показва интервала като %20
+    const s = latin((author ? author + ' - ' : '') + title).replace(/[^\x20-\x7E]/g, '').replace(/[\\/:*?"<>|%#&+]/g, '').replace(/\s+/g, ' ').trim().replace(/ /g, '_');
     return s.slice(0, 120) || 'kniga';
   }
   async function download(id) {
@@ -443,7 +444,7 @@ const App = (() => {
     UI.toast('Сглобявам файла…');
     try {
       const blob = p.type === 'epub' ? await Book.buildEpub(ab, p) : Book.buildTxt(ab, p);
-      UI.download(blob, fileBase(p) + ' (BG).' + p.type);
+      UI.download(blob, fileBase(p) + '_BG.' + p.type);
     } catch (e) { console.error(e); UI.toast('Грешка при сглобяване: ' + e.message, 6000); }
   }
 
