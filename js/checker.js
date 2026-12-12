@@ -56,10 +56,13 @@ const Checker = (() => {
     const flag = (b, note) => { if (!flags.has(b.id)) flags.set(b.id, []); flags.get(b.id).push(note); };
     const titleOf = (b) => (p.docs[b.d] || {}).title || '';
     // първо автоматичните поправки (латински букви в български думи, кавички, със/във, познати грешни думи)
+    // плейлистът остава на английски и не се проверява (вкл. книги, преведени преди това правило)
+    if (typeof Pipeline !== 'undefined' && Pipeline.keepPlaylist) Pipeline.keepPlaylist(p);
+    const orig = (b) => b.mdl === 'оригинал';
     let autoFixed = 0;
-    for (const b of p.blocks) { if (!b.tr) continue; const t = Punct.polish(b.tr); if (t !== b.tr) { b.tr = t; autoFixed++; } }
+    for (const b of p.blocks) { if (!b.tr || orig(b)) continue; const t = Punct.polish(b.tr); if (t !== b.tr) { b.tr = t; autoFixed++; } }
     if (autoFixed) add('auto', `Поправени автоматично: ${autoFixed} абзаца (латински букви в български думи, кавички „…“, със/във).`, []);
-    const blocks = p.blocks.filter((b) => b.tr && b.st !== 'new' && !SKIP_DOC.test(titleOf(b)));
+    const blocks = p.blocks.filter((b) => b.tr && b.st !== 'new' && !orig(b) && !SKIP_DOC.test(titleOf(b)));
     const okLatin = allowedLatin(p);
 
     // 1. разместени абзаци: поредица от несъвпадащи

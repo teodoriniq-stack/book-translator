@@ -34,6 +34,8 @@ const Editor = (() => {
   async function open(id) {
     p = await Pipeline.load(id);
     if (!p) { location.hash = 'library'; return; }
+    // плейлистът: оригиналните песни, без ⚠ (и при книги, преведени преди това правило)
+    if (Pipeline.keepPlaylist(p)) await DB.putProject(p);
     const firstFlag = p.blocks.find((b) => b.st === 'flag');
     docIdx = firstFlag ? firstFlag.d : 0;
     renderChapters();

@@ -235,14 +235,22 @@ const Pipeline = (() => {
   // Плейлистът (песни и изпълнители) остава както е в оригинала: не се превежда.
   // От заглавие „Playlist“/„Soundtrack“ до следващото заглавие или до края на файла (раздела).
   const PLAYLIST_RE = /^\s*(?:the\s+|book\s+|official\s+)?(?:play\s*-?\s*list|soundtrack)\b[^.!?]{0,40}$/i;
+  // Връща колко абзаца е променил. Абзац, който тя е поправила на ръка (b.edited), не се пипа.
+  // Проверката (checker.js) не гледа абзаците с b.mdl === 'оригинал' — иначе всяка песен излиза с ⚠ „латиница“.
   function keepPlaylist(p) {
-    let inPl = false, d = -1, n = 0;
+    let inPl = false, d = -1, n = 0, changed = 0, whole = false, pos = 0, prevD = -1;
     for (const b of p.blocks) {
+      pos = b.d === prevD ? pos + 1 : 0; prevD = b.d; // поредност в раздела
       const plain = (b.plain || '').trim();
-      if (PLAYLIST_RE.test(plain)) { inPl = true; d = b.d; n = 0; }
-      else if (inPl && (b.d !== d || b.h || ++n > 300)) inPl = false;
-      if (inPl && b.st !== 'edited') { b.tr = b.src; b.st = 'done'; b.mdl = 'оригинал'; delete b.note; }
+      // „Playlist“ в началото на раздела -> целият раздел е плейлист (песните понякога са оформени като заглавия)
+      // само заглавие или начало на раздел: ред „Playlist“ в съдържанието не е плейлист (иначе „Chapter 1…“ оставаше на английски)
+      if (PLAYLIST_RE.test(plain) && (b.h || pos <= 1)) { inPl = true; d = b.d; n = 0; whole = pos <= 1; }
+      else if (inPl && (b.d !== d || (b.h && !whole) || ++n > 300)) inPl = false;
+      if (!inPl || b.edited) continue;
+      if (b.tr !== b.src || b.st !== 'done' || b.mdl !== 'оригинал' || b.note) changed++;
+      b.tr = b.src; b.st = 'done'; b.mdl = 'оригинал'; delete b.note;
     }
+    return changed;
   }
   function fixHeadings(p, blocks) {
     const names = new Map();
@@ -461,7 +469,7 @@ const Pipeline = (() => {
       keepPlaylist(p); // плейлистът остава на английски
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
       fixHeadings(p, p.blocks);
-      p.blocks.forEach((b) => { if (b.tr) b.tr = Punct.polish(b.tr); }); // със/във и познати грешни думи и във вече преведеното
+      p.blocks.forEach((b) => { if (b.tr && b.mdl !== 'оригинал') b.tr = Punct.polish(b.tr); }); // със/във и познати грешни думи и във вече преведеното
       p.status = 'running'; p.error = null; delete p.resumeAt;
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
@@ -537,7 +545,7 @@ const Pipeline = (() => {
   }
 
   return {
-    run, retranslateOne, lookup, progress, importOfficial, nextReset,
+    run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },
