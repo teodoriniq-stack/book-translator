@@ -161,15 +161,21 @@ const Series = (() => {
     // („Kalel Lornhelm“ с прякор „The Blood Knight“ ставаше „Кървавия рицар“):
     // 1) същото име; 2) името на героя е друго име на записа; 3) прякор на героя е име на записа.
     // Герой, който има свой запис в поредицата или вече е свързан, не се взима от друг запис.
-    const ents = live.filter((x) => x.kind === 'c');
+    // ръчно поправените (и официалните) записи се свързват първи
+    const ents = live.filter((x) => x.kind === 'c').sort((a, b) => (RANK[b.src] || 1) - (RANK[a.src] || 1));
     const names = ents.map((e) => [e.name, ...(e.aliases || [])].map(norm));
     const match = new Array(ents.length).fill(null);
     const taken = new Set();
     const free = (x) => !taken.has(x) && !own.has(norm(x.name));
+    const first = (n) => norm(n).split(' ')[0];
     const tests = [
       (x, i) => !taken.has(x) && norm(x.name) === norm(ents[i].name),
       (x, i) => free(x) && names[i].includes(norm(x.name)),
-      (x, i) => free(x) && (x.aliases || []).some((al) => names[i].includes(norm(al))),
+      // 3) прякор на героя е ИМЕТО на записа
+      (x, i) => free(x) && (x.aliases || []).some((al) => norm(al) === norm(ents[i].name)),
+      // 4) общ прякор само ако и първото име е същото: „Everleigh Davenport Harper“ ↔ „Everleigh Harper“ по „24690“,
+      //    но не ↔ „Vicolette“, на която моделът по грешка беше дал прякора „24690“ (ставаше „Виколет“)
+      (x, i) => free(x) && first(x.name) === first(ents[i].name) && (x.aliases || []).some((al) => names[i].includes(norm(al))),
     ];
     for (const t of tests) {
       ents.forEach((e, i) => {
