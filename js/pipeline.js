@@ -8,10 +8,10 @@ const Pipeline = (() => {
   const isLite = (m) => /lite/.test(m || '');
   // най-добрият модел за това пускане
   let best = '';
-  // Добрите модели: най-новите 4 поколения Flash без lite (12.2026: Hydrogen, 3.8, 3.7, 3.6).
+  // Добрите модели: най-новите 3 поколения Flash без lite (12.2026: Hydrogen, 3.8, 3.7). 3.6 прави много грешки — за него питаме.
   // Те превеждат добре и сайтът минава на тях сам, когато основният е претоварен или изчерпан.
   // По-старите Flash и всички Flash-Lite са „по-слаби“ (машинен превод) — за тях първо питаме.
-  const GOOD_GENERATIONS = 4;
+  const GOOD_GENERATIONS = 3;
   let good = new Set();
   function setGood(models) {
     const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
