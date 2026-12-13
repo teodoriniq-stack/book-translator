@@ -153,6 +153,65 @@ const Checker = (() => {
       }
     }
 
+    // 3б. грешен герой: в оригинала е „Abbot“, а в превода стои друг герой („Джарет“), без „Абът“
+    {
+      const EN_T = /^(master|mistress|mr|mrs|ms|miss|dr|judge|lord|lady|sir|king|queen|prince|princess|captain|general|father|mother|uncle|aunt|saint|main)\.?$/i;
+      const BG_T = /^(господ\S*|г-н|г-жа|г-ца|госпожа|госпожица|д-р|съдия\S*|лорд\S*|лейди|сър|крал\S*|кралица\S*|принц\S*|капитан\S*|генерал\S*|баща|майка|чичо|леля|свет\S*|главн\S*)$/i;
+      const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const chars = [];
+      for (const c of (p.analysis && p.analysis.characters) || []) {
+        if (c.gender !== 'male' && c.gender !== 'female') continue; // само хора (не места, народи, групи)
+        const en = (c.name || '').split(' ').filter((w) => !EN_T.test(w))[0];
+        const bg = (c.bg || '').split(' ').filter((w) => /^[А-Я]/.test(w) && !BG_T.test(w))[0];
+        if (!en || en.length < 3 || !bg || bg.length < 3 || !/^[A-Z]/.test(en) || !/^[А-Яа-яѝ’'-]+$/.test(bg)) continue;
+        // всички английски форми (име, фамилия, галени имена), за да не броим „Cordy“ за друг герой
+        const forms = [...new Set([en, ...[c.name, ...(c.aliases || [])].join(' ').split(/\s+/).filter((w) => /^[A-Z][A-Za-z’']{2,}$/.test(w) && !EN_T.test(w))])];
+        // в превода: името или с окончание за член/обръщение („Абът“, „Абъта“, „Лариса“ -> „Ларисо“), като цяла дума
+        // (не „Кол“ в „Колко“, „Нико“ в „Никога“, „Маги“ в „Магия“)
+        const bgForms = [bg, bg + 'а', bg + 'ът', bg + 'ят', bg + 'е', bg + 'ю', bg + 'о', ...(/[ая]$/.test(bg) ? [bg.slice(0, -1) + 'о', bg.slice(0, -1) + 'е'] : [])];
+        const plainBg = (s) => s.toLowerCase().replace(/[’'`-]/g, '');
+        chars.push({ en, bg, enRe: new RegExp(`(?<![A-Za-z])(?:${forms.map(esc).join('|')})(?![a-z])`),
+          self: plainBg(bg).slice(0, 4), bgRe: new RegExp(`(?<!${L})(?:${bgForms.map(esc).join('|')})(?!${L})`, 'u') });
+      }
+      const wrong = new Map();
+      for (const b of blocks) {
+        const bg = strip(b.tr), en = b.plain || '';
+        const inEn = chars.filter((c) => c.enRe.test(en));
+        const low = bg.toLowerCase().replace(/[’'`-]/g, '');
+        const missing = inEn.filter((c) => !low.includes(c.self));
+        if (!missing.length) continue;
+        // друг герой, който е в превода, но го няма в оригинала
+        const other = chars.find((o) => !o.enRe.test(en) && !inEn.some((x) => x.bg === o.bg) && o.bgRe.test(bg));
+        if (!other) continue;
+        const names = [...new Set(missing.map((c) => `„${c.en}“ (${c.bg})`))].join(', ');
+        wrong.set(b.id, `В оригинала е ${names}, а в превода — „${other.bg}“ (това име го няма в оригинала). Провери дали не е сбъркан героят.`);
+        flag(b, wrong.get(b.id));
+      }
+      if (wrong.size) add('who', `Възможно сбъркан герой (друго име от оригинала): ${wrong.size} абзаца.`, [...wrong.keys()]);
+    }
+
+    // 3в. титла пред име ту с главна, ту с малка буква („Господар Кънкен“ / „господар Кънкен“)
+    {
+      const TITLES = 'господар(?:ят|я|ю)?|господарка(?:та)?|господарке|госпожа(?:та)?|господин(?:ът|а)?|лорд(?:ът|а)?|лейди|принц(?:ът|а)?|принцеса(?:та)?|крал(?:ят|я)?|кралица(?:та)?|капитан(?:ът|а)?|генерал(?:ът|а)?|съдия(?:та)?';
+      // само в средата на изречението (след малка буква/запетая), за да не броим главната буква в началото
+      const re = new RegExp(`(?<=[\\p{Ll},;:] (?:<\\/?t\\d+>)*)(${TITLES.replace(/(^|\|)(\p{Ll})/gu, (m, a, c) => `${a}[${c}${c.toUpperCase()}]`)}) (?=[А-Я][а-я])`, 'gu');
+      const seen = new Map(); // титла (малки) -> {up:[ids], low:[ids], upForm, lowForm}
+      for (const b of blocks) for (const m of strip(b.tr).matchAll(re)) {
+        const w = m[1], k = w.toLowerCase();
+        const s = seen.get(k) || { up: new Set(), low: new Set() };
+        (w[0] === w[0].toUpperCase() ? s.up : s.low).add(b.id);
+        seen.set(k, s);
+      }
+      for (const [k, s] of seen) {
+        // само когато книгата пише титлата с главна (както „Господар“ в „Избледняване“); иначе малката буква е нормалното
+        if (!s.up.size || !s.low.size || s.up.size < s.low.size) continue;
+        const cap = k[0].toUpperCase() + k.slice(1);
+        const upMore = s.up.size >= s.low.size;
+        add('title', `„${cap}“ пред име е ту с главна (${s.up.size} абзаца), ту с малка буква (${s.low.size} абзаца). Уеднакви го.${upMore ? '' : ' (По-често е с малка — поправи на ръка, ако искаш с главна.)'}`,
+          [...(upMore ? s.low : s.up)], upMore ? { type: 'replace', from: k, to: cap, beforeName: true } : undefined);
+      }
+    }
+
     // 4. термини от речника, които не са спазени (Centenaries -> Стотници, mate -> партньор)
     for (const t of (p.analysis && p.analysis.terms) || []) {
       if (!t.en || !t.bg || !/[а-я]/i.test(t.bg)) continue;
@@ -196,8 +255,9 @@ const Checker = (() => {
   }
 
   // Замени дума навсякъде (само цели думи, без да пипа маркерите)
-  function replaceAll(p, from, to) {
-    const re = new RegExp(`(?<!${L})${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${L})`, 'gu');
+  // beforeName: само когато след думата идва име („господар Кънкен“ -> „Господар Кънкен“, но „моят господар“ остава)
+  function replaceAll(p, from, to, beforeName) {
+    const re = new RegExp(`(?<!${L})${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${L})${beforeName ? '(?= [А-Я][а-я])' : ''}`, 'gu');
     let n = 0;
     for (const b of p.blocks) {
       if (!b.tr) continue;

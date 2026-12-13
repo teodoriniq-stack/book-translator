@@ -233,7 +233,7 @@ const App = (() => {
       const it = (q.check && q.check.items || [])[+el.dataset.fix];
       if (!it || !it.fix) return;
       if (it.fix.type === 'replace') {
-        const n = Checker.replaceAll(q, it.fix.from, it.fix.to);
+        const n = Checker.replaceAll(q, it.fix.from, it.fix.to, it.fix.beforeName);
         UI.toast(`Заменено „${it.fix.from}“ → „${it.fix.to}“ на ${n} места`);
       } else if (it.fix.type === 'retranslate') {
         const n = Checker.resetForRetranslation(q, it.fix.ids);
