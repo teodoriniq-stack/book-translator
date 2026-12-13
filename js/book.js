@@ -206,7 +206,9 @@ const Book = (() => {
 
   // Рекламни/пиратски надписи, които се махат от книгата (не се превеждат и не влизат в готовия файл)
   const JUNK_RE = /^\s*(https?:\/\/)?(www\.)?oceanofpdf\.com\/?\s*$/i;
-  const isJunk = (plain) => JUNK_RE.test(plain || '');
+  // кратки рекламни редове, вмъкнати в главите („Look up Lokepub on Google for your next book.“)
+  const AD_RE = /\blokepub\b/i;
+  const isJunk = (plain) => JUNK_RE.test(plain || '') || ((plain || '').length < 200 && AD_RE.test(plain || ''));
 
   // Извлича всички блокове за превод от EPUB.
   async function extractEpub(ab) {
