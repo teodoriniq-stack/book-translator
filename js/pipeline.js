@@ -253,6 +253,43 @@ const Pipeline = (() => {
     }
     return changed;
   }
+  // Стих (песен, пророчество, гатанка в рима): след превода винаги излиза за преглед (⚠), за да се провери римата.
+  // Разпознава се по оригинала: поне 3 кратки реда (отделни абзаци или редове с <br> в един абзац), от които поне 2 двойки се римуват.
+  const VERSE_NOTE = '📝 Стих в оригинала: провери римата и ритъма на превода.';
+  const lastWord = (t) => ((t.toLowerCase().match(/[a-z']+(?=[^a-z]*$)/) || [''])[0]).replace(/'/g, '');
+  const rhymeEnd = (w) => { w = w.replace(/igh$/, 'y').replace(/ie$/, 'y').replace(/([^aeiouy])e$/, '$1'); return (w.match(/[aeiouy]+[^aeiouy]*$/) || [''])[0]; };
+  const CHEAP = new Set(['ed', 'ing', 'ly', 'es', 's', '']);
+  const rhymes = (a, b) => { if (!a || !b || a === b) return false; const x = rhymeEnd(a); return x === rhymeEnd(b) && !CHEAP.has(x) && !(a.endsWith('ly') && b.endsWith('ly')) && (x.length >= 2 || /^[aeiouy]+$/.test(x)); };
+  // индексите на редовете, които са част от римувана строфа (поне 2 римувани двойки една до друга)
+  function verseLines(lines) {
+    const ls = lines.map((l) => l.replace(/<\/?t\d+>/g, '').trim());
+    const w = ls.map((l) => (l && l.length <= 80 ? lastWord(l) : ''));
+    const pairs = [];
+    for (let i = 0; i < w.length; i++) for (const j of [i + 1, i + 2]) if (j < w.length && rhymes(w[i], w[j])) pairs.push([i, j]);
+    const out = new Set();
+    for (let k = 0; k < pairs.length; k++) {
+      const near = pairs.filter((q) => q !== pairs[k] && Math.abs(q[0] - pairs[k][0]) <= 2);
+      if (near.length) for (const q of [pairs[k], ...near]) for (let i = Math.min(q[0], pairs[k][0]); i <= Math.max(q[1], pairs[k][1]); i++) out.add(i);
+    }
+    return out;
+  }
+  function verseIds(blocks) {
+    const out = new Set();
+    for (const b of blocks) { const parts = (b.src || '').split(/<x\d+\/>/); if (parts.length >= 3 && verseLines(parts).size) out.add(b.id); }
+    let run = [];
+    const flush = () => { if (run.length >= 3) for (const i of verseLines(run.map((b) => b.plain || ''))) out.add(run[i].id); run = []; };
+    for (const b of blocks) {
+      const t = (b.plain || '').trim();
+      const ok = !b.h && t && t.length <= 80 && !/^[\"“”„'‘’—–-]/.test(t) && (!run.length || run[run.length - 1].d === b.d);
+      if (ok) run.push(b); else flush();
+    }
+    flush();
+    return out;
+  }
+  function flagVerse(blocks, fresh) {
+    const ids = verseIds(blocks);
+    for (const b of blocks) if (ids.has(b.id) && fresh.has(b.id) && b.st === 'done' && b.mdl !== 'оригинал') { b.st = 'flag'; b.note = VERSE_NOTE; }
+  }
   function fixHeadings(p, blocks) {
     const names = new Map();
     for (const c of (p.analysis || {}).characters || []) if (c.name && /[а-яА-Я]/.test(c.bg || '')) names.set(c.name.toUpperCase(), c.bg);
@@ -497,9 +534,11 @@ const Pipeline = (() => {
         if (ctl.stop) break;
         p._run = { phase: 'translate', i: i + 1, n: chunks.length, t0, tc: Date.now(), avg: i ? (Date.now() - t0) / i : 0, model: lastUsed || Settings.get().model };
         emit(p, `Превеждам: ${(p.docs[ch[0].d] || {}).title || ''}`);
+        const fresh = new Set(ch.filter((b) => b.st === 'new').map((b) => b.id));
         await patient(p, ctl, () => translateList(p, ch.filter((b) => b.st === 'new')));
         fixLatinNames(p, ch);
         fixHeadings(p, ch);
+        flagVerse(ch, fresh); // стиховете винаги излизат за преглед
         p._run.model = lastUsed || p._run.model;
         await DB.putProject(p);
         emit(p);
