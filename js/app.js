@@ -508,24 +508,18 @@ const App = (() => {
       return { m, n: x.n, out: x.out, lim, exact: !!learned[m], left: x.out ? 0 : Math.max(0, lim - x.n) };
     });
   }
-  // Една обща лента за всички добри модели + кратък съвет дали има смисъл да пуснеш нова книга
-  const PER_BOOK = 40; // приблизително заявки за една книга (~150 хил. думи на парчета по 5000 + анализ + повторни опити)
+  // Една обща лента за всички добри модели: процент и скала (цветът подсказва колко остава)
   function limitBox() {
     if (!Settings.get().key) return '';
     const rows = limitInfo();
     if (!rows.length) return '';
     const cap = rows.reduce((a, r) => a + r.lim, 0), left = rows.reduce((a, r) => a + r.left, 0);
     const used = Math.min(100, Math.round(((cap - left) / cap) * 100));
-    const books = Math.floor(left / PER_BOOK);
     const reset = new Date(Pipeline.nextReset()).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
-    const [cls, verdict] = left >= PER_BOOK
-      ? ['ok', `✅ Можеш да пуснеш нова книга — стига за около ${books === 1 ? '1 книга' : books + ' книги'}.`]
-      : left >= 8 ? ['warn', '🟠 Остава малко — новата книга ще започне, но вероятно ще се довърши утре.']
-      : ['full', `🔴 Лимитът за днес почти свърши — по-добре пусни новата книга след ${reset} ч.`];
+    const cls = used >= 95 ? 'full' : used >= 80 ? 'warn' : 'ok';
     return `<div class="panel limit-box" title="${esc(rows.map((r) => `${r.m}: ${r.out ? 'свършил' : r.n + ' заявки'}`).join('\n'))}">
       <div class="limit-head"><b>⛽ Безплатен лимит за днес</b> <span class="muted small">използван ${used}% · подновява се в ${reset} ч.</span></div>
       <div class="bar big ${cls}"><span style="width:${Math.max(2, used)}%"></span></div>
-      <div class="small">${verdict}</div>
     </div>`;
   }
   // кратко обобщение за днес по модел: {model: {ok, bad, why:{…}, inTok}}
