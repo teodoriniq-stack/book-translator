@@ -477,12 +477,11 @@ const App = (() => {
   // ---------- Дневник на заявките към Gemini ----------
   const dayStart = () => Pipeline.nextReset() - 24 * 3600 * 1000; // последното подновяване на лимита (~10:00)
 
-  // ---------- Дневен лимит: ленти на страницата на книгата ----------
+  // ---------- Дневен лимит: една обща лента на страницата на книгата ----------
   // Google не казва колко остава. Броим днешните заявки от дневника; когато лимитът на модел свърши,
   // запомняме колко заявки е позволил — това е точният лимит за следващите дни. Дотогава — приблизително.
   const LIMKEY = 'btr_daylimits';
   const DEFAULT_RPD = 250;
-  const modelName = (m) => { const h = m.match(/gemini-(\d+)-(\w+)/); if (h && !/^\d/.test(h[2]) && h[2] !== 'flash') return h[2][0].toUpperCase() + h[2].slice(1); const v = m.match(/gemini-([\d.]+)-(flash(?:-lite)?|pro)/); return v ? `${v[1]} ${v[2] === 'flash' ? 'Flash' : v[2] === 'pro' ? 'Pro' : 'Flash-Lite'}` : m; };
   function limitInfo() {
     let learned = {};
     try { learned = JSON.parse(localStorage.getItem(LIMKEY)) || {}; } catch {}
@@ -494,28 +493,39 @@ const App = (() => {
       if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[e.m]) { learned[e.m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
       else x.n++;
     }
-    const s = Settings.get();
-    const models = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
+    // само добрите модели (на които сайтът превежда сам); по-старите (3.6, 3.5) не се броят
+    let models = Pipeline.goodModels();
+    if (!models.length) {
+      const s = Settings.get();
+      const all = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
+      const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+      const top = [...new Set(all.map(ver))].sort((a, b) => b - a).slice(0, 3);
+      models = all.filter((m) => top.includes(ver(m)));
+    }
     return models.map((m) => {
       const x = by[m] || { n: 0, out: Gemini.isExhausted(m) };
       const lim = learned[m] || DEFAULT_RPD;
-      const pct = x.out ? 100 : Math.min(99, Math.round((x.n / lim) * 100));
-      return { m, n: x.n, out: x.out, lim, exact: !!learned[m], pct };
+      return { m, n: x.n, out: x.out, lim, exact: !!learned[m], left: x.out ? 0 : Math.max(0, lim - x.n) };
     });
   }
+  // Една обща лента за всички добри модели + кратък съвет дали има смисъл да пуснеш нова книга
+  const PER_BOOK = 40; // приблизително заявки за една книга (~150 хил. думи на парчета по 5000 + анализ + повторни опити)
   function limitBox() {
     if (!Settings.get().key) return '';
     const rows = limitInfo();
     if (!rows.length) return '';
+    const cap = rows.reduce((a, r) => a + r.lim, 0), left = rows.reduce((a, r) => a + r.left, 0);
+    const used = Math.min(100, Math.round(((cap - left) / cap) * 100));
+    const books = Math.floor(left / PER_BOOK);
     const reset = new Date(Pipeline.nextReset()).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
-    return `<div class="panel limit-box">
-      <div class="limit-head"><b>⛽ Безплатен лимит за днес</b> <span class="muted small">подновява се в ${reset} ч.</span></div>
-      ${rows.map((r) => `<div class="limit-row" title="${esc(r.m)}">
-        <span class="limit-name">${esc(modelName(r.m))}</span>
-        <div class="bar ${r.out ? 'full' : r.pct >= 80 ? 'warn' : 'ok'}"><span style="width:${r.pct}%"></span></div>
-        <span class="limit-txt small">${r.out ? 'свърши за днес' : `${r.pct}% · ${r.n} от ${r.exact ? '' : '~'}${r.lim} заявки`}</span>
-      </div>`).join('')}
-      ${rows.some((r) => !r.exact) ? '<p class="muted small">„~“ = приблизително: Google не казва точния лимит. Щом веднъж свърши, сайтът го запомня и после показва точно.</p>' : ''}
+    const [cls, verdict] = left >= PER_BOOK
+      ? ['ok', `✅ Можеш да пуснеш нова книга — стига за около ${books === 1 ? '1 книга' : books + ' книги'}.`]
+      : left >= 8 ? ['warn', '🟠 Остава малко — новата книга ще започне, но вероятно ще се довърши утре.']
+      : ['full', `🔴 Лимитът за днес почти свърши — по-добре пусни новата книга след ${reset} ч.`];
+    return `<div class="panel limit-box" title="${esc(rows.map((r) => `${r.m}: ${r.out ? 'свършил' : r.n + ' заявки'}`).join('\n'))}">
+      <div class="limit-head"><b>⛽ Безплатен лимит за днес</b> <span class="muted small">използван ${used}% · подновява се в ${reset} ч.</span></div>
+      <div class="bar big ${cls}"><span style="width:${Math.max(2, used)}%"></span></div>
+      <div class="small">${verdict}</div>
     </div>`;
   }
   // кратко обобщение за днес по модел: {model: {ok, bad, why:{…}, inTok}}

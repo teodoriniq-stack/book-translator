@@ -18,6 +18,7 @@ const Pipeline = (() => {
     const flash = Gemini.pickDefaults(models).ranked.filter((id) => !isLite(id));
     const vers = [...new Set(flash.map(ver))].slice(0, GOOD_GENERATIONS);
     good = new Set(flash.filter((id) => vers.includes(ver(id))));
+    try { localStorage.setItem('bt-goodmodels', JSON.stringify([...good])); } catch {} // за лентата с лимита
   }
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
@@ -546,6 +547,8 @@ const Pipeline = (() => {
 
   return {
     run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
+    // добрите модели (запомнени от последното пускане), за лентата с лимита
+    goodModels: () => { if (good.size) return [...good]; try { return JSON.parse(localStorage.getItem('bt-goodmodels')) || []; } catch { return []; } },
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },
