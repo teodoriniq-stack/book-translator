@@ -162,3 +162,15 @@ table.log th, table.log td { text-align: left; padding: 4px 6px; border-bottom: 
 table.log tr.warn td { background: #fbeeea; }
 table.log tr.note td { color: #7a6a5c; font-style: italic; }
 table.log details summary { cursor: pointer; color: #8a4a3a; }
+
+/* дневен лимит на страницата на книгата */
+.limit-box { padding: 12px 20px; }
+.limit-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 4px; }
+.limit-row { display: grid; grid-template-columns: 90px 1fr 170px; gap: 12px; align-items: center; }
+.limit-row .bar { margin: 6px 0; height: 8px; }
+.limit-name { font-size: 14px; }
+.limit-txt { text-align: right; color: var(--muted); }
+.bar.ok span { background: var(--ok); }
+.bar.warn span { background: var(--warn); }
+.bar.full span { background: var(--accent); }
+@media (max-width: 560px) { .limit-row { grid-template-columns: 70px 1fr; } .limit-txt { grid-column: 1 / -1; text-align: left; margin-top: -4px; } }

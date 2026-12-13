@@ -171,6 +171,7 @@ const App = (() => {
         ${running ? '<p class="muted small">Можеш да ползваш други страници в този прозорец, но не затваряй раздела. Ако го затвориш — прогресът е запазен и продължаваш оттам, където спря.</p>' : ''}
         ${!Settings.get().key ? '<div class="notice">Липсва Gemini ключ — въведи го в <a href="#settings">Настройки</a>.</div>' : ''}
       </div>
+      ${limitBox()}
       <div class="panel series-bar">
         <span>📚 Поредица:</span>
         <input id="seriesName" list="seriesNames" placeholder="напр. A Court of Thorns and Roses" value="${esc(p.series ? (Series.get(p.series) || {}).name || '' : '')}">
@@ -475,6 +476,48 @@ const App = (() => {
 
   // ---------- Дневник на заявките към Gemini ----------
   const dayStart = () => Pipeline.nextReset() - 24 * 3600 * 1000; // последното подновяване на лимита (~10:00)
+
+  // ---------- Дневен лимит: ленти на страницата на книгата ----------
+  // Google не казва колко остава. Броим днешните заявки от дневника; когато лимитът на модел свърши,
+  // запомняме колко заявки е позволил — това е точният лимит за следващите дни. Дотогава — приблизително.
+  const LIMKEY = 'btr_daylimits';
+  const DEFAULT_RPD = 250;
+  const modelName = (m) => { const h = m.match(/gemini-(\d+)-(\w+)/); if (h && !/^\d/.test(h[2]) && h[2] !== 'flash') return h[2][0].toUpperCase() + h[2].slice(1); const v = m.match(/gemini-([\d.]+)-(flash(?:-lite)?|pro)/); return v ? `${v[1]} ${v[2] === 'flash' ? 'Flash' : v[2] === 'pro' ? 'Pro' : 'Flash-Lite'}` : m; };
+  function limitInfo() {
+    let learned = {};
+    try { learned = JSON.parse(localStorage.getItem(LIMKEY)) || {}; } catch {}
+    const by = {};
+    for (const e of Gemini.readLog()) {
+      if (e.t < dayStart() || !e.m || /lite/.test(e.m)) continue;
+      const x = by[e.m] || (by[e.m] = { n: 0, out: false });
+      if (x.out) continue;
+      if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[e.m]) { learned[e.m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
+      else x.n++;
+    }
+    const s = Settings.get();
+    const models = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
+    return models.map((m) => {
+      const x = by[m] || { n: 0, out: Gemini.isExhausted(m) };
+      const lim = learned[m] || DEFAULT_RPD;
+      const pct = x.out ? 100 : Math.min(99, Math.round((x.n / lim) * 100));
+      return { m, n: x.n, out: x.out, lim, exact: !!learned[m], pct };
+    });
+  }
+  function limitBox() {
+    if (!Settings.get().key) return '';
+    const rows = limitInfo();
+    if (!rows.length) return '';
+    const reset = new Date(Pipeline.nextReset()).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
+    return `<div class="panel limit-box">
+      <div class="limit-head"><b>⛽ Безплатен лимит за днес</b> <span class="muted small">подновява се в ${reset} ч.</span></div>
+      ${rows.map((r) => `<div class="limit-row" title="${esc(r.m)}">
+        <span class="limit-name">${esc(modelName(r.m))}</span>
+        <div class="bar ${r.out ? 'full' : r.pct >= 80 ? 'warn' : 'ok'}"><span style="width:${r.pct}%"></span></div>
+        <span class="limit-txt small">${r.out ? 'свърши за днес' : `${r.pct}% · ${r.n} от ${r.exact ? '' : '~'}${r.lim} заявки`}</span>
+      </div>`).join('')}
+      ${rows.some((r) => !r.exact) ? '<p class="muted small">„~“ = приблизително: Google не казва точния лимит. Щом веднъж свърши, сайтът го запомня и после показва точно.</p>' : ''}
+    </div>`;
+  }
   // кратко обобщение за днес по модел: {model: {ok, bad, why:{…}, inTok}}
   function logToday() {
     const from = dayStart(), by = {};
