@@ -208,7 +208,11 @@ const Book = (() => {
   const JUNK_RE = /^\s*(https?:\/\/)?(www\.)?oceanofpdf\.com\/?\s*$/i;
   // кратки рекламни редове, вмъкнати в главите („Look up Lokepub on Google for your next book.“)
   const AD_RE = /\blokepub\b/i;
-  const isJunk = (plain) => JUNK_RE.test(plain || '') || ((plain || '').length < 200 && AD_RE.test(plain || ''));
+  const isAd = (plain) => (plain || '').length < 200 && AD_RE.test(plain || '');
+  // next = текстът на следващия абзац: рекламата идва с кратко подзаглавие точно преди нея
+  // („Billionaire romances for the weekend.“, „Prefer vampires to billionaires?“) — кратък ред без кавички/реплика
+  const isJunk = (plain, next) => JUNK_RE.test(plain || '') || isAd(plain)
+    || (next !== undefined && isAd(next) && !isAd(plain) && (plain || '').trim().length > 0 && (plain || '').trim().length < 60 && !/["“”„«»—–]/.test(plain || ''));
 
   // Извлича всички блокове за превод от EPUB.
   async function extractEpub(ab) {
@@ -222,10 +226,11 @@ const Book = (() => {
       const body = byTag(doc, 'body')[0] || doc.documentElement;
       const els = collectBlocks(body);
       let title = '';
+      const plains = els.map((el) => stripMarks(toMarked(el).marked));
       els.forEach((el, i) => {
         const { marked, kinds } = toMarked(el);
-        const plain = stripMarks(marked);
-        if (isJunk(plain)) return;
+        const plain = plains[i];
+        if (isJunk(plain, plains[i + 1])) return;
         if (!title && /^h[1-4]$/.test(ln(el))) title = plain;
         blocks.push({ id: `${d}:${i}`, d: docs.length, src: marked, plain, fm: kinds, tr: '', st: 'new', h: /^h[1-6]$/.test(ln(el)) });
       });
@@ -254,7 +259,8 @@ const Book = (() => {
       const doc = parseXhtml(orig);
       const body = byTag(doc, 'body')[0] || doc.documentElement;
       const els = collectBlocks(body);
-      els.forEach((el, i) => { if (isJunk(stripMarks(toMarked(el).marked))) { if (el.parentNode) el.parentNode.removeChild(el); return; } const t = tr[`${d}:${i}`]; if (t) applyMarked(el, t); else if (el.getAttribute('data-btr')) applyMarked(el, toMarked(el).marked); });
+      const plains = els.map((el) => stripMarks(toMarked(el).marked));
+      els.forEach((el, i) => { if (isJunk(plains[i], plains[i + 1])) { if (el.parentNode) el.parentNode.removeChild(el); return; } const t = tr[`${d}:${i}`]; if (t) applyMarked(el, t); else if (el.getAttribute('data-btr')) applyMarked(el, toMarked(el).marked); });
       const root = doc.documentElement;
       if (root.hasAttribute('lang')) root.setAttribute('lang', 'bg');
       if (root.hasAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang')) root.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:lang', 'bg');
@@ -311,7 +317,7 @@ const Book = (() => {
     let count = 0;
     segs.forEach((s, i) => {
       const plain = s.text.replace(/\s+/g, ' ').trim();
-      if (!LETTER.test(plain) || isJunk(plain)) return;
+      if (!LETTER.test(plain) || isJunk(plain, segs[i + 1] ? segs[i + 1].text.replace(/\s+/g, ' ').trim() : undefined)) return;
       const head = plain.length < 80 && CHAPTER_RE.test(plain);
       if ((head && count > 0) || count >= 80) { docs.push({ title: head ? plain : `Продължение (${docs.length + 1})`, di: docs.length }); count = 0; }
       if (head && count === 0) docs[docs.length - 1].title = plain;
@@ -325,7 +331,7 @@ const Book = (() => {
     const segs = splitTxt(decodeTxt(ab));
     const tr = {};
     for (const b of project.blocks) if (b.tr) tr[b.id] = stripMarks(b.mdl === 'оригинал' ? b.tr : Punct.polish(b.tr));
-    const out = segs.map((s, i) => isJunk(s.text.trim()) ? s.sep : (tr[`t:${i}`] !== undefined ? s.text.match(/^\s*/)[0] + tr[`t:${i}`] + s.text.match(/\s*$/)[0] : s.text) + s.sep).join('');
+    const out = segs.map((s, i) => isJunk(s.text.replace(/\s+/g, ' ').trim(), segs[i + 1] ? segs[i + 1].text.replace(/\s+/g, ' ').trim() : undefined) ? s.sep : (tr[`t:${i}`] !== undefined ? s.text.match(/^\s*/)[0] + tr[`t:${i}`] + s.text.match(/\s*$/)[0] : s.text) + s.sep).join('');
     return new Blob([out], { type: 'text/plain;charset=utf-8' });
   }
 

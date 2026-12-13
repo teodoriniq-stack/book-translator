@@ -465,7 +465,7 @@ const Pipeline = (() => {
     delete p.allowLite; // „Продължи с по-слаб модел“ важи само за това пускане; следващия път пак питаме
     lastUsed = ''; // иначе в началото се показва моделът от предишното пускане
     try {
-      p.blocks.forEach((b) => { if (Book.isJunk(b.plain)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
+      p.blocks.forEach((b, k) => { if (Book.isJunk(b.plain, p.blocks[k + 1] && p.blocks[k + 1].d === b.d ? p.blocks[k + 1].plain : undefined)) { b.tr = ''; b.st = 'done'; } }); // рекламни надписи: не се превеждат
       keepPlaylist(p); // плейлистът остава на английски
       fixLatinNames(p, p.blocks); // поправя и вече преведеното
       fixHeadings(p, p.blocks);
