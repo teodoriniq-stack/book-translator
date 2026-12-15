@@ -24,6 +24,8 @@ const Pipeline = (() => {
   }
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
+  let gentle = false; // Google е претоварен и чакаме: само по един опит на модел, за да не се хаби лимитът
+  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash' }; // от 12.2026 Google праща заявките към 3.7 към 3.8 — ако 3.8 е претоварен, няма смисъл
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
   // Кога Google подновява безплатния дневен лимит (полунощ в Калифорния).
@@ -48,12 +50,13 @@ const Pipeline = (() => {
     while (queue.length) {
       let m = queue.shift();
       // наскоро претоварен модел -> първо другите, него накрая
+      if (SAME[m] && why[SAME[m]] === 'busy') { why[m] = 'busy'; tried.push(m); continue; }
       if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (tried.includes(m) || Gemini.isGone(m)) break; // спрян от Google модел не е „свършен лимит“
         if (Gemini.isExhausted(m)) { why[m] = 'quota'; last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
         try {
-          const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });
+          const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay, once: gentle });
           lastUsed = m;
           // проработил резервен модел -> продължаваме с него, докато и той не откаже
           if (!forceModel && m !== Settings.get().model && !/lite/.test(m)) { Settings.set({ model: m }); console.info('Минавам на модел', m); }
@@ -402,11 +405,13 @@ const Pipeline = (() => {
     return bad >= 3 && bad >= n * 0.1;
   }
 
+  const isSlow = (e) => e instanceof Gemini.OverloadedError && (e.slow || /не отговори навреме/.test(e.message || ''));
   async function translateList(p, blocks) {
     let res;
     try { res = await attempt(p, blocks); }
     catch (e) {
-      if (e instanceof Gemini.BlockedError || e instanceof Gemini.TooLongError || e instanceof SyntaxError) {
+      // не отговаря навреме -> парчето може да е твърде голямо: делим го, вместо да пращаме същото отново
+      if (e instanceof Gemini.BlockedError || e instanceof Gemini.TooLongError || e instanceof SyntaxError || (isSlow(e) && blocks.length > 10)) {
         if (blocks.length === 1) return single(p, blocks[0], e);
         const h = Math.ceil(blocks.length / 2);
         await translateList(p, blocks.slice(0, h));
@@ -426,6 +431,8 @@ const Pipeline = (() => {
     for (const b of blocks) {
       if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; if (lastUsed) b.mdl = lastUsed; delete b.note; } else missing.push(b);
     }
+    // записваме веднага, за да се вижда напредъкът и да не се губи при спиране
+    if (missing.length < blocks.length) { await DB.putProject(p); emit(p, `Превеждам: ${(p.docs[blocks[0].d] || {}).title || ''}`); }
     if (!missing.length) return;
     if (missing.length === blocks.length) {
       if (blocks.length === 1) return single(p, blocks[0]);
@@ -479,16 +486,22 @@ const Pipeline = (() => {
   }
 
   // Gemini понякога е претоварен за минути -> чакаме и опитваме пак, вместо да спираме.
+  // Изчакването расте (1, 2, 3, после по 5 минути, общо ~30 мин) и след първия отказ пробваме всеки модел само по веднъж:
+  // преди на всяка минута отиваха до 9 заявки и лимитът се хабеше, без да е преведено нищо (15.12.2026).
+  const WAITS = [1, 2, 3, 5, 5, 5, 5, 5];
   async function patient(p, ctl, fn) {
-    for (let i = 0; ; i++) {
-      try { return await fn(); }
-      catch (e) {
-        if (!(e instanceof Gemini.OverloadedError) || i >= 20 || ctl.stop) throw e;
-        const slow = e.slow || /не отговори навреме/.test(e.message || '');
-        emit(p, `${slow ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опит ${i + 1} от 20. Опитвам пак сам след минута, преведеното е запазено.`);
-        for (let t = 0; t < 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
+    try {
+      for (let i = 0; ; i++) {
+        try { return await fn(); }
+        catch (e) {
+          if (!(e instanceof Gemini.OverloadedError) || i >= WAITS.length || ctl.stop) throw e;
+          gentle = true;
+          const at = new Date(Date.now() + WAITS[i] * 60000).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
+          emit(p, `${isSlow(e) ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опитвам пак сам в ${at} (опит ${i + 1} от ${WAITS.length}). Преведеното е запазено.`);
+          for (let t = 0; t < WAITS[i] * 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
+        }
       }
-    }
+    } finally { gentle = false; }
   }
 
   async function run(id) {
