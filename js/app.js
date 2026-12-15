@@ -64,7 +64,7 @@ const App = (() => {
     const list = (await DB.listProjects()).sort((a, b) => b.createdAt - a.createdAt);
     $('#projectList').innerHTML = list.length ? list.map((p) => {
       const pr = Pipeline.progress(p);
-      const st = Pipeline.isRunning(p.id) ? 'running' : p.status;
+      const st = Pipeline.isRunning(p.id) ? 'running' : p.status === 'running' ? 'paused' : p.status; // презаредена страница: преводът е прекъснат, не върви
       return `<a class="card" href="#project/${p.id}">
         <div class="card-title">${esc((p.analysis && p.analysis.title_bg) || p.meta.title || p.fileName)}</div>
         <div class="card-sub">${esc(p.meta.author || '')} · ${p.type.toUpperCase()}</div>

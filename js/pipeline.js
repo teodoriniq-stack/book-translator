@@ -92,7 +92,7 @@ const Pipeline = (() => {
       // поне един е само претоварен -> лимитът не е изчерпан, ще се опита пак по-късно
       if (reasons.includes('busy') || (!last && best)) {
         const e = new Gemini.OverloadedError(`Добрите модели са претоварени в момента (${Object.keys(why).join(', ') || best}).`);
-        e.models = why; throw e;
+        e.models = why; e.slow = /не отговори навреме/.test((last || {}).message || ''); throw e;
       }
     }
     if (last) last.models = why;
@@ -484,7 +484,8 @@ const Pipeline = (() => {
       try { return await fn(); }
       catch (e) {
         if (!(e instanceof Gemini.OverloadedError) || i >= 20 || ctl.stop) throw e;
-        emit(p, 'Gemini е претоварен в момента — изчаквам минута и опитвам пак…');
+        const slow = e.slow || /не отговори навреме/.test(e.message || '');
+        emit(p, `${slow ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опит ${i + 1} от 20. Опитвам пак сам след минута, преведеното е запазено.`);
         for (let t = 0; t < 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
       }
     }
