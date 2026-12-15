@@ -17,15 +17,15 @@ const Pipeline = (() => {
   const tooOld = (id) => verOf(id) < MIN_GOOD;
   let good = new Set();
   function setGood(models) {
-    const flash = Gemini.pickDefaults(models).ranked.filter((id) => !isLite(id));
+    const flash = Gemini.pickDefaults(models).ranked.filter((id, i, a) => !isLite(id) && !(SAME[id] && a.includes(SAME[id])));
     const vers = [...new Set(flash.map(verOf))].filter((v) => v >= MIN_GOOD).slice(0, GOOD_GENERATIONS);
     good = new Set(flash.filter((id) => vers.includes(verOf(id))));
     try { localStorage.setItem('bt-goodmodels', JSON.stringify([...good])); } catch {} // за лентата с лимита
   }
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
-  let gentle = false; // Google е претоварен и чакаме: само по един опит на модел, за да не се хаби лимитът
-  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash' }; // от 12.2026 Google праща заявките към 3.7 към 3.8 — ако 3.8 е претоварен, няма смисъл
+  // 3.7 и 3.8 са един и същ модел с общ дневен лимит (15.12.2026: общо 20 заявки за двата) -> ползваме само 3.8
+  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash' };
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
   // Кога Google подновява безплатния дневен лимит (полунощ в Калифорния).
@@ -50,13 +50,13 @@ const Pipeline = (() => {
     while (queue.length) {
       let m = queue.shift();
       // наскоро претоварен модел -> първо другите, него накрая
-      if (SAME[m] && why[SAME[m]] === 'busy') { why[m] = 'busy'; tried.push(m); continue; }
+      if (SAME[m] && why[SAME[m]]) { why[m] = why[SAME[m]]; tried.push(m); continue; }
       if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (tried.includes(m) || Gemini.isGone(m)) break; // спрян от Google модел не е „свършен лимит“
         if (Gemini.isExhausted(m)) { why[m] = 'quota'; last = new Gemini.QuotaError('Дневният лимит е изчерпан.', true); break; }
         try {
-          const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay, once: gentle });
+          const res = await Gemini.generate({ ...opts, key: s.key, model: m, delay: s.delay });
           lastUsed = m;
           // проработил резервен модел -> продължаваме с него, докато и той не откаже
           if (!forceModel && m !== Settings.get().model && !/lite/.test(m)) { Settings.set({ model: m }); console.info('Минавам на модел', m); }
@@ -321,7 +321,7 @@ const Pipeline = (() => {
       if (b.st === 'done' || b.st === 'flag' || b.st === 'edited') continue;
       const w = b.plain.split(/\s+/).length;
       const newDoc = curDoc !== null && b.d !== curDoc;
-      if (cur.length && (wc + w > words || cur.length >= 150 || (newDoc && wc > words * 0.4))) { chunks.push(cur); cur = []; wc = 0; }
+      if (cur.length && (wc + w > words || cur.length >= 150 || (newDoc && wc > words * 0.7))) { chunks.push(cur); cur = []; wc = 0; }
       cur.push(b); wc += w; curDoc = b.d;
     }
     if (cur.length) chunks.push(cur);
@@ -352,7 +352,7 @@ const Pipeline = (() => {
     const r = await call({
       system: Prompts.translateSystem,
       prompt: Prompts.buildTranslate(p, blocks, contextFor(p, blocks[0]), chapter, extra),
-      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(8192, words * 6)), tag: `превод, ${words} думи`,
+      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(16384, words * 10)), tag: `превод, ${words} думи`,
     }, forceModel);
     if (r.blocked) throw new Gemini.BlockedError('blocked');
     if (r.finish === 'MAX_TOKENS') throw new Gemini.TooLongError('too long');
@@ -410,8 +410,7 @@ const Pipeline = (() => {
     let res;
     try { res = await attempt(p, blocks); }
     catch (e) {
-      // не отговаря навреме -> парчето може да е твърде голямо: делим го, вместо да пращаме същото отново
-      if (e instanceof Gemini.BlockedError || e instanceof Gemini.TooLongError || e instanceof SyntaxError || (isSlow(e) && blocks.length > 10)) {
+      if (e instanceof Gemini.BlockedError || e instanceof Gemini.TooLongError || e instanceof SyntaxError) {
         if (blocks.length === 1) return single(p, blocks[0], e);
         const h = Math.ceil(blocks.length / 2);
         await translateList(p, blocks.slice(0, h));
@@ -459,49 +458,32 @@ const Pipeline = (() => {
     let list;
     try { list = await Gemini.listModels(s.key); setGood(list); } catch { return; }
     const d = Gemini.pickDefaults(list);
-    const ranked = d.ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
-    const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));
     const has = (m) => m && list.some((x) => x.id === m);
     // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Hydrogen).
     // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
     const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
     best = has(want) ? want : (s.model || '');
-    emit(p, 'Избирам свободен модел на Gemini…');
-    if (has(want) && want !== s.model && !Gemini.isExhausted(want) && await Gemini.ping(s.key, want)) {
-      probedAt = Date.now();
-      const fb = s.model && !/lite/.test(s.model) ? s.model : s.fallbackModel; // досегашният става резервен
-      Settings.set({ model: want, fallbackModel: fb !== want ? fb : '' });
-      console.info('Връщам се на модел', want);
-      return;
-    }
-    // първо само текущия (всяка проба харчи 1 от дневните заявки); другите — само ако той не отговаря
-    if (has(s.model) && !Gemini.isExhausted(s.model) && await Gemini.ping(s.key, s.model)) { probedAt = Date.now(); return; }
-    const order = [];
-    await Promise.all(cands.filter((m) => m !== s.model && m !== want && !Gemini.isExhausted(m)).map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
     probedAt = Date.now();
-    if (!order.length) return;
-    const main = order.includes(want) ? want : (s.modelManual && order.includes(s.model) ? s.model : order[0]);
-    Settings.set({ model: main, fallbackModel: order.find((m) => m !== main) || s.fallbackModel });
-    console.info('Избран модел:', main, '— отговорили:', order);
+    // Без проби: Google брои и тях в ~20-те заявки на ден. Ако моделът е зает, call() сам минава на следващия добър.
+    const main = [best, ...good].find((m) => m && !Gemini.isExhausted(m)) || best;
+    if (main && main !== s.model) Settings.set({ model: main, fallbackModel: [...good].find((m) => m !== main) || s.fallbackModel });
   }
 
   // Gemini понякога е претоварен за минути -> чакаме и опитваме пак, вместо да спираме.
-  // Изчакването расте (1, 2, 3, после по 5 минути, общо ~30 мин) и след първия отказ пробваме всеки модел само по веднъж:
-  // преди на всяка минута отиваха до 9 заявки и лимитът се хабеше, без да е преведено нищо (15.12.2026).
-  const WAITS = [1, 2, 3, 5, 5, 5, 5, 5];
+  // Всеки отказ се брои в дневния лимит (~20 на модел), затова опитите са малко, а изчакването — дълго:
+  // 5 опита за около час, по 1 заявка на модел (преди: до 9 заявки на минута и лимитът свърши за 30 мин — 15.12.2026).
+  const WAITS = [3, 10, 20, 30];
   async function patient(p, ctl, fn) {
-    try {
-      for (let i = 0; ; i++) {
-        try { return await fn(); }
-        catch (e) {
-          if (!(e instanceof Gemini.OverloadedError) || i >= WAITS.length || ctl.stop) throw e;
-          gentle = true;
-          const at = new Date(Date.now() + WAITS[i] * 60000).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
-          emit(p, `${isSlow(e) ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опитвам пак сам в ${at} (опит ${i + 1} от ${WAITS.length}). Преведеното е запазено.`);
-          for (let t = 0; t < WAITS[i] * 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
-        }
+    for (let i = 0; ; i++) {
+      try { return await fn(); }
+      catch (e) {
+        if (!(e instanceof Gemini.OverloadedError) || i >= WAITS.length || ctl.stop) throw e;
+        const at = new Date(Date.now() + WAITS[i] * 60000).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
+        emit(p, `${isSlow(e) ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опитвам пак сам в ${at} (опит ${i + 2} от ${WAITS.length + 1}). Преведеното е запазено.`);
+        const until = Date.now() + WAITS[i] * 60000;
+        while (Date.now() < until && !ctl.stop) await new Promise((r) => setTimeout(r, 1000));
       }
-    } finally { gentle = false; }
+    }
   }
 
   async function run(id) {
@@ -601,7 +583,7 @@ const Pipeline = (() => {
   }
 
   return {
-    run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
+    sameAs: (m) => SAME[m] || m, run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
     // добрите модели (запомнени от последното пускане), за лентата с лимита
     goodModels: () => { if (good.size) return [...good]; try { return (JSON.parse(localStorage.getItem("bt-goodmodels")) || []).filter((m) => !tooOld(m)); } catch { return []; } },
     // докато книгата се превежда, всички части на приложението работят с един и същ обект

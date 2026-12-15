@@ -326,9 +326,9 @@ const App = (() => {
     const chunks = Math.max(1, Math.ceil(left / 5000));
     return `<div class="panel review" id="decide">
       <h3>✋ ${p.decideWhy === 'busy' ? 'Добрите модели са претоварени от много хора' : 'Добрите модели изчерпаха днешния си безплатен лимит'}</h3>
-      ${p.decideWhy === 'busy' ? '<p><b>Твоят лимит не е изчерпан.</b> Google отказва, защото моделите са претоварени в момента. Обикновено минава след 15–60 минути.</p>' : ''}
-      ${p.decideModels && Object.keys(p.decideModels).length ? `<ul class="small">${Object.entries(p.decideModels).map(([m, r]) => `<li><b>${esc(m)}</b>: ${r === 'quota' ? 'лимитът за днес свърши (подновява се в 10:00)' : 'претоварен — лимитът не е изчерпан'}</li>`).join('')}</ul>` : ''}
-      <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите 2 поколения, напр. 3.8, 3.7) — на тях сайтът минава сам, без да пита.</p>
+      ${p.decideWhy === 'busy' ? '<p>Google отказва, защото моделите са претоварени в момента. Виж лентата с лимита: всеки отказ също се брои, затова спирам, вместо да го изхабя.</p>' : ''}
+      ${p.decideModels && Object.keys(p.decideModels).length ? `<ul class="small">${Object.entries(p.decideModels).map(([m, r]) => `<li><b>${esc(m)}</b>: ${r === 'quota' ? 'лимитът за днес свърши (подновява се в 10:00)' : 'претоварен'}</li>`).join('')}</ul>` : ''}
+      <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите след него, напр. 3.8) — на тях сайтът минава сам, без да пита.</p>
       <p>Преведени са <b>${pr.pct}%</b>. Остават около ${chunks} ${chunks === 1 ? 'парче' : 'парчета'} (≈ ${left.toLocaleString('bg')} думи).</p>
       <p class="small">Спирам, за да не превеждам тайно с по-слаб модел — там преводът става по-машинен (буквален превод, грешен род, странни думи).</p>
       <div class="grid2">
@@ -480,27 +480,28 @@ const App = (() => {
   // ---------- Дневен лимит: една обща лента на страницата на книгата ----------
   // Google не казва колко остава. Броим днешните заявки от дневника; когато лимитът на модел свърши,
   // запомняме колко заявки е позволил — това е точният лимит за следващите дни. Дотогава — приблизително.
-  const LIMKEY = 'btr_daylimits';
-  const DEFAULT_RPD = 250;
+  const LIMKEY = 'btr_daylimits2';
+  const DEFAULT_RPD = 20; // от дневника (13 и 15.12.2026): точно 20 на модел, броят се и отказаните, и пробите; 3.7 и 3.8 са общо 20
   function limitInfo() {
     let learned = {};
     try { learned = JSON.parse(localStorage.getItem(LIMKEY)) || {}; } catch {}
     const by = {};
     for (const e of Gemini.readLog()) {
       if (e.t < dayStart() || !e.m || /lite/.test(e.m)) continue;
-      const x = by[e.m] || (by[e.m] = { n: 0, out: false });
+      const m = Pipeline.sameAs(e.m);
+      const x = by[m] || (by[m] = { n: 0, out: false });
       if (x.out) continue;
-      if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[e.m]) { learned[e.m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
+      if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[m]) { learned[m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
       else x.n++;
     }
     // само добрите модели (на които сайтът превежда сам); по-старите (3.6, 3.5) не се броят
-    let models = Pipeline.goodModels();
+    let models = [...new Set(Pipeline.goodModels().map(Pipeline.sameAs))];
     if (!models.length) {
       const s = Settings.get();
       const all = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
       const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
       const top = [...new Set(all.map(ver))].filter((v) => v >= 3.7).sort((a, b) => b - a).slice(0, 3);
-      models = all.filter((m) => top.includes(ver(m)));
+      models = [...new Set(all.filter((m) => top.includes(ver(m))).map(Pipeline.sameAs))];
     }
     return models.map((m) => {
       const x = by[m] || { n: 0, out: Gemini.isExhausted(m) };
