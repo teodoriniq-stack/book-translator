@@ -499,7 +499,7 @@ const App = (() => {
       const s = Settings.get();
       const all = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
       const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
-      const top = [...new Set(all.map(ver))].sort((a, b) => b - a).slice(0, 3);
+      const top = [...new Set(all.map(ver))].filter((v) => v >= 3.7).sort((a, b) => b - a).slice(0, 3);
       models = all.filter((m) => top.includes(ver(m)));
     }
     return models.map((m) => {

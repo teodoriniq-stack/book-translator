@@ -12,12 +12,14 @@ const Pipeline = (() => {
   // Те превеждат добре и сайтът минава на тях сам, когато основният е претоварен или изчерпан.
   // По-старите Flash и всички Flash-Lite са „по-слаби“ (машинен превод) — за тях първо питаме.
   const GOOD_GENERATIONS = 3;
+  const MIN_GOOD = 3.7; // 3.6 и по-старите никога не са „добри“, дори Google да махне 3.7 от списъка
+  const verOf = (id) => { const m = (id || "").match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+  const tooOld = (id) => verOf(id) < MIN_GOOD;
   let good = new Set();
   function setGood(models) {
-    const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
     const flash = Gemini.pickDefaults(models).ranked.filter((id) => !isLite(id));
-    const vers = [...new Set(flash.map(ver))].slice(0, GOOD_GENERATIONS);
-    good = new Set(flash.filter((id) => vers.includes(ver(id))));
+    const vers = [...new Set(flash.map(verOf))].filter((v) => v >= MIN_GOOD).slice(0, GOOD_GENERATIONS);
+    good = new Set(flash.filter((id) => vers.includes(verOf(id))));
     try { localStorage.setItem('bt-goodmodels', JSON.stringify([...good])); } catch {} // за лентата с лимита
   }
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
@@ -61,7 +63,7 @@ const Pipeline = (() => {
           if (e instanceof Gemini.ModelGoneError) {
             tried.push(m);
             const n = await replaceModel(m, e.suggested);
-            if (n && !tried.includes(n)) { if (m === best) best = n; m = n; continue; }
+            if (n && !tried.includes(n) && (allowLite || forceModel || !tooOld(n))) { if (m === best) best = n; m = n; continue; }
             break;
           }
           if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { why[m] = e instanceof Gemini.QuotaError ? 'quota' : 'busy'; last = e; break; }
@@ -587,7 +589,7 @@ const Pipeline = (() => {
   return {
     run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
     // добрите модели (запомнени от последното пускане), за лентата с лимита
-    goodModels: () => { if (good.size) return [...good]; try { return JSON.parse(localStorage.getItem('bt-goodmodels')) || []; } catch { return []; } },
+    goodModels: () => { if (good.size) return [...good]; try { return (JSON.parse(localStorage.getItem("bt-goodmodels")) || []).filter((m) => !tooOld(m)); } catch { return []; } },
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },
