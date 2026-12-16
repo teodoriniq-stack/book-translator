@@ -224,6 +224,7 @@ const App = (() => {
     on('#btnEdit', () => { location.hash = 'edit/' + id; });
     on('#btnCheck', async () => {
       const q = await Pipeline.load(id);
+      Series.applyTo(q); // поправеното в речника на поредицата важи веднага и за вече преведена книга
       const r = Checker.run(q);
       await DB.putProject(q);
       UI.toast(r.items.length ? `Проверката намери ${r.flagged} абзаца за преглед` : 'Проверката не намери проблеми ✓', 5000);

@@ -200,7 +200,7 @@ const Pipeline = (() => {
     const cyr = (x) => x && /[а-яА-Я]/.test(x);
     const pairs = [];
     for (const c of a.characters || []) if (c.name && cyr(c.bg)) pairs.push([c.name, c.bg]);
-    for (const t of a.terms || []) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
+    for (const t of Glossary.over(a.terms)) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
     if (!pairs.length) return 0;
     pairs.sort((x, y) => y[0].length - x[0].length);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

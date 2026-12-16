@@ -70,12 +70,11 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     const a = p.analysis || {};
     const lower = blocks.map((b) => b.plain).join(' ').toLowerCase();
     const chars = (a.characters || []).filter((c) => (a.characters.length <= 30) || mentions(lower, [c.name, ...(c.aliases || []), (c.name || '').split(' ')[0]]));
-    const terms = (a.terms || []).filter((t) => mentions(lower, [t.en]));
-    const glob = (Glossary.all() || []).filter((g) => g.en && mentions(lower, [g.en]));
+    const terms = Glossary.over(a.terms).filter((t) => mentions(lower, [t.en]));
     const prefs = [...(p.prefs || []), ...(p.series ? Series.prefs(p.series) : []), ...Glossary.prefs()];
     let s = `BOOK\n${bookInfo(p)}\n`;
     if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
-    if (terms.length || glob.length) s += `\nGLOSSARY\n` + [...terms, ...glob].map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
+    if (terms.length) s += `\nGLOSSARY\n` + terms.map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
     const ser = p.series && Series.get(p.series);
     if (ser && (ser.style || (ser.examples || []).length)) {
       s += `\nSERIES STYLE — earlier books of this series were published in Bulgarian; imitate that translator's voice (but keep translating THIS text faithfully)\n`;

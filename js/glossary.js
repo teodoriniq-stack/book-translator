@@ -6,6 +6,13 @@ const Glossary = (() => {
   return {
     all: () => load().terms,
     prefs: () => load().prefs,
+    // Термините на книгата + личния речник: написаното в „Моят речник“ е с предимство пред автоматичния превод на термина
+    over(terms) {
+      const mine = load().terms.filter((g) => g.en && g.bg);
+      const key = (s) => (s || "").trim().toLowerCase();
+      const own = new Set(mine.map((g) => key(g.en)));
+      return [...(terms || []).filter((t) => !own.has(key(t.en))), ...mine];
+    },
     addTerm(en, bg, note = '') {
       const g = load();
       const i = g.terms.findIndex((t) => t.en.toLowerCase() === en.toLowerCase());

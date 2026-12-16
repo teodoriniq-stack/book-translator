@@ -213,18 +213,20 @@ const Checker = (() => {
     }
 
     // 4. термини от речника, които не са спазени (Centenaries -> Стотници, mate -> партньор)
-    for (const t of (p.analysis && p.analysis.terms) || []) {
+    for (const t of Glossary.over(p.analysis && p.analysis.terms)) {
       if (!t.en || !t.bg || !/[а-я]/i.test(t.bg)) continue;
       const word = t.bg.split(/[\s/(),]+/).filter((w) => /^[А-Яа-я]{4,}$/.test(w)).sort((a, b) => b.length - a.length)[0];
       if (!word) continue;
-      const stem = word.toLowerCase().slice(0, Math.min(7, Math.max(4, word.length - 2)));
+      // „синя“ да признава и „сини“, „бяла“ и „бели“ (кратките думи се сравняват без окончанието, я=е)
+      const ye = (x) => x.toLowerCase().replace(/я/g, "е");
+      const stem = ye(word).slice(0, word.length <= 4 ? 3 : Math.min(7, Math.max(4, word.length - 2)));
       // „Descended“ (име на народ) да не съвпада с „descended the stairs“; „Mating bond“ и „mate“ — без значение главна/малка
       const ci = !/^[A-Z]/.test(t.en) || /\s/.test(t.en);
       const reEn = new RegExp(`(?<![A-Za-z])${t.en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, ci ? 'i' : '');
       const miss = [], hit = [];
       for (const b of blocks) {
         if (!reEn.test(b.plain || '')) continue;
-        (strip(b.tr).toLowerCase().includes(stem) ? hit : miss).push(b);
+        (ye(strip(b.tr)).includes(stem) ? hit : miss).push(b);
       }
       const all = miss.length + hit.length;
       if (miss.length >= 3 && miss.length >= all * 0.3) {
