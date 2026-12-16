@@ -161,19 +161,24 @@ const Checker = (() => {
       const EN_T = /^(master|mistress|mr|mrs|ms|miss|dr|judge|lord|lady|sir|king|queen|prince|princess|captain|general|father|mother|uncle|aunt|saint|main)\.?$/i;
       const BG_T = /^(господ\S*|г-н|г-жа|г-ца|госпожа|госпожица|д-р|съдия\S*|лорд\S*|лейди|сър|крал\S*|кралица\S*|принц\S*|капитан\S*|генерал\S*|баща|майка|чичо|леля|свет\S*|главн\S*)$/i;
       const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // „The“ от прякор „The Dragon“ не е име; „Scout 19“, „Eleven“ са и обикновени думи/числа — по тях не се съди за героя
+      const STOP = /^(the|and|for|from|with|his|her|that|this|high|leader|guard|scout|slave|doctor|agent|boss)$/i;
+      const NUMW = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twen|thir|for|fif|six|seven|eigh|nine)ty)(-|$)/i;
+      const termEn = new Set(Glossary.over(p.analysis && p.analysis.terms).map((t) => (t.en || '').toLowerCase()));
       const chars = [];
       for (const c of (p.analysis && p.analysis.characters) || []) {
         if (c.gender !== 'male' && c.gender !== 'female') continue; // само хора (не места, народи, групи)
         const en = (c.name || '').split(' ').filter((w) => !EN_T.test(w))[0];
         const bg = (c.bg || '').split(' ').filter((w) => /^[А-Я]/.test(w) && !BG_T.test(w))[0];
         if (!en || en.length < 3 || !bg || bg.length < 3 || !/^[A-Z]/.test(en) || !/^[А-Яа-яѝ’'-]+$/.test(bg)) continue;
+        if (/\d/.test(c.name) || NUMW.test(en) || STOP.test(en) || termEn.has(en.toLowerCase())) continue;
         // всички английски форми (име, фамилия, галени имена), за да не броим „Cordy“ за друг герой
-        const forms = [...new Set([en, ...[c.name, ...(c.aliases || [])].join(' ').split(/\s+/).filter((w) => /^[A-Z][A-Za-z’']{2,}$/.test(w) && !EN_T.test(w))])];
+        const forms = [...new Set([en, ...[c.name, ...(c.aliases || [])].join(' ').split(/\s+/).filter((w) => /^[A-Z][A-Za-z’']{2,}$/.test(w) && !EN_T.test(w) && !STOP.test(w) && !NUMW.test(w))])];
         // в превода: името или с окончание за член/обръщение („Абът“, „Абъта“, „Лариса“ -> „Ларисо“), като цяла дума
         // (не „Кол“ в „Колко“, „Нико“ в „Никога“, „Маги“ в „Магия“)
         const bgForms = [bg, bg + 'а', bg + 'ът', bg + 'ят', bg + 'е', bg + 'ю', bg + 'о', ...(/[ая]$/.test(bg) ? [bg.slice(0, -1) + 'о', bg.slice(0, -1) + 'е'] : [])];
         const plainBg = (s) => s.toLowerCase().replace(/[’'`-]/g, '');
-        chars.push({ en, bg, enRe: new RegExp(`(?<![A-Za-z])(?:${forms.map(esc).join('|')})(?![a-z])`),
+        chars.push({ en, bg, nameRe: new RegExp(`(?<![A-Za-z])${esc(en)}(?![a-z])`), enRe: new RegExp(`(?<![A-Za-z])(?:${forms.map(esc).join('|')})(?![a-z])`),
           self: plainBg(bg).slice(0, 4), bgRe: new RegExp(`(?<!${L})(?:${bgForms.map(esc).join('|')})(?!${L})`, 'u') });
       }
       const wrong = new Map();
@@ -181,7 +186,8 @@ const Checker = (() => {
         const bg = strip(b.tr), en = b.plain || '';
         const inEn = chars.filter((c) => c.enRe.test(en));
         const low = bg.toLowerCase().replace(/[’'`-]/g, '');
-        const missing = inEn.filter((c) => !low.includes(c.self));
+        // липсва само ако в оригинала е самото му име (не фамилия или титла, общи с друг герой)
+        const missing = inEn.filter((c) => c.nameRe.test(en) && !low.includes(c.self));
         if (!missing.length) continue;
         // друг герой, който е в превода, но го няма в оригинала
         const other = chars.find((o) => !o.enRe.test(en) && !inEn.some((x) => x.bg === o.bg) && o.bgRe.test(bg));
