@@ -44,7 +44,10 @@ const Checker = (() => {
 
   function allowedLatin(p) {
     const ok = new Set();
-    for (const c of (p.analysis && p.analysis.characters) || []) if (c.bg && /[A-Za-z]/.test(c.bg)) c.bg.split(/\s+/).forEach((w) => ok.add(w.toLowerCase()));
+    const addAll = (s) => s.split(/\s+/).forEach((w) => { const x = w.toLowerCase(); ok.add(x); ok.add(x.replace(/'/g, "’")); ok.add(x.replace(/’/g, "'")); });
+    for (const c of (p.analysis && p.analysis.characters) || []) if (c.bg && /[A-Za-z]/.test(c.bg)) addAll(c.bg);
+    // имена от речника, оставени нарочно на английски (барове, марки: „Dizzy Dagger“, „Cort“)
+    for (const t of Glossary.over(p.analysis && p.analysis.terms)) if (t.bg && /[A-Za-z]/.test(t.bg)) addAll(t.bg);
     return ok;
   }
 

@@ -50,7 +50,8 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     required: ['translations'],
   };
 
-  const mentions = (lower, words) => words.some((w) => w && w.length > 1 && lower.includes(w.toLowerCase()));
+  const apo = (s) => s.toLowerCase().replace(/’/g, "'"); // Barney’s = Barney's
+  const mentions = (lower, words) => { const l = apo(lower); return words.some((w) => w && w.length > 1 && l.includes(apo(w))); };
 
   function bookInfo(p) {
     const a = p.analysis || {};

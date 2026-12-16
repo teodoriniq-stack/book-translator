@@ -201,6 +201,8 @@ const Pipeline = (() => {
     const pairs = [];
     for (const c of a.characters || []) if (c.name && cyr(c.bg)) pairs.push([c.name, c.bg]);
     for (const t of Glossary.over(a.terms)) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
+    // имената, оставени нарочно на английски, не се пипат („Benson and Dean“ да не стане „Бенсън and Dean“)
+    for (const x of [...(a.characters || []).map((c) => c.bg), ...Glossary.over(a.terms).map((t) => t.bg)]) if (x && /[A-Za-z]/.test(x) && !cyr(x)) pairs.push([x, x]);
     if (!pairs.length) return 0;
     pairs.sort((x, y) => y[0].length - x[0].length);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -209,7 +211,7 @@ const Pipeline = (() => {
     let n = 0;
     for (const b of blocks) {
       if (b.st !== 'done' || !b.tr) continue;
-      const t = b.tr.replace(re, (m) => { n++; return map.get(m) || m; });
+      const t = b.tr.replace(re, (m) => { const r = map.get(m) || m; if (r !== m) n++; return r; });
       b.tr = t;
     }
     return n;
