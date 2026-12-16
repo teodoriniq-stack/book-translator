@@ -99,8 +99,46 @@ const Book = (() => {
     return stack.length === 0;
   }
 
+  // Кавички, които в оригинала стоят отделно от думите (<x1/> = „““), не минават през преводача и биха
+  // излезли английски. Отварящата става тире за реплика, затварящата се маха; около заглавие/отделна дума — „ “.
+  function fixHiddenQuotes(el, hidden) {
+    const items = [];
+    (function walk(n, hid) {
+      if (n.nodeType === 3 || n.nodeType === 4) items.push({ n, hid });
+      else for (const c of n.childNodes) walk(c, hid || hidden.has(c));
+    })(el, false);
+    const mark = (t) => t.hid && /\S/.test(t.n.nodeValue) && /^[\s“”".,!?…—–-]+$/.test(t.n.nodeValue); // само препинателни знаци
+    if (!items.some(mark)) return;
+    let before = '', title = false;
+    items.forEach((t, i) => {
+      const v = t.n.nodeValue;
+      if (!mark(t)) { before += v; return; }
+      const rest = items.slice(i + 1).map((x) => x.n.nodeValue).join('');
+      let out = '';
+      for (let j = 0; j < v.length; j++) {
+        const c = v[j];
+        const prev = (before + out).trimEnd(), after = v.slice(j + 1) + rest;
+        const open = c === '“' || (c === '"' && !title && /(^|[\s(—–])$/.test(before + out) && /^\S/.test(after));
+        if (open) {
+          const m = after.match(/^([^“”"]*)[”"]([\s\S]*)$/);
+          if (/[—–„(]$/.test(prev) || /^\s*[—–„]/.test(after)) continue;
+          if (m && (prev || m[2].trim()) && !/[.,!?…—–-]\s*$/.test(m[1])) { title = true; out += '„'; }
+          else out += (prev && !/\s$/.test(before + out) ? ' ' : '') + '— ';
+        } else if (c === '”' || c === '"') {
+          if (title) { title = false; out += '“'; }
+          else out = out.replace(/[—–]\s*$/, '…'); // прекъсната реплика: „—”“ -> „…“
+        } else if (/[.,]/.test(c) && /[.,!?…]$/.test(prev)) continue; // да няма двойна точка
+        else if (/[—–]/.test(c) && (/[—–]$/.test(prev) || /^\s*[—–]/.test(after))) continue; // да няма двойно тире
+        else if (c === ',' && /^[”"]?\s*[—–]/.test(after)) continue; // „Не,” — каза“ -> „Не — каза“
+        else out += c;
+      }
+      t.n.nodeValue = out;
+      before += out;
+    });
+  }
+
   // Слага преведения текст обратно в елемента, със същото форматиране.
-  function applyMarked(el, translated) {
+  function applyMarked(el, translated, quotes) {
     const { map } = toMarked(el);
     const doc = el.ownerDocument;
     const shallow = {}, deep = {};
@@ -111,7 +149,7 @@ const Book = (() => {
     translated = repairMarks(translated);
     const tokens = translated.split(MARK_RE).filter((t) => t !== '');
     while (el.firstChild) el.removeChild(el.firstChild);
-    const usedX = new Set();
+    const usedX = new Set(), hidden = new Set();
     if (validMarks(tokens, map)) {
       const stack = [el];
       for (const tok of tokens) {
@@ -119,12 +157,13 @@ const Book = (() => {
         const top = stack[stack.length - 1];
         if ((m = tok.match(/^<t(\d+)>$/))) { const node = shallow[m[1]].cloneNode(false); top.appendChild(node); stack.push(node); }
         else if (/^<\/t\d+>$/.test(tok)) stack.pop();
-        else if ((m = tok.match(/^<x(\d+)\/>$/))) { top.appendChild(deep[m[1]].cloneNode(true)); usedX.add(m[1]); }
+        else if ((m = tok.match(/^<x(\d+)\/>$/))) { const x = deep[m[1]].cloneNode(true); top.appendChild(x); hidden.add(x); usedX.add(m[1]); }
         else top.appendChild(doc.createTextNode(tok));
       }
     } else {
       el.appendChild(doc.createTextNode(stripMarks(translated)));
     }
+    if (quotes) fixHiddenQuotes(el, hidden);
     // картинки/бележки, които преводачът е изпуснал, не бива да изчезват
     for (const k in deep) {
       if (!usedX.has(k) && ln(deep[k]) !== 'br' && ln(deep[k]) !== 'wbr') el.appendChild(deep[k]);
@@ -251,6 +290,7 @@ const Book = (() => {
     const ep = await openEpub(ab);
     const tr = {};
     for (const b of project.blocks) if (b.tr) tr[b.id] = b.mdl === 'оригинал' ? b.tr : Punct.polish(b.tr);
+    const keep = new Set(project.blocks.filter((b) => b.mdl === 'оригинал').map((b) => b.id)); // оставени на английски
     const files = {};
     for (let d = 0; d < ep.docs.length; d++) {
       const f = zipFile(ep.zip, ep.docs[d]);
@@ -260,7 +300,7 @@ const Book = (() => {
       const body = byTag(doc, 'body')[0] || doc.documentElement;
       const els = collectBlocks(body);
       const plains = els.map((el) => stripMarks(toMarked(el).marked));
-      els.forEach((el, i) => { if (isJunk(plains[i], plains[i + 1])) { if (el.parentNode) el.parentNode.removeChild(el); return; } const t = tr[`${d}:${i}`]; if (t) applyMarked(el, t); else if (el.getAttribute('data-btr')) applyMarked(el, toMarked(el).marked); });
+      els.forEach((el, i) => { if (isJunk(plains[i], plains[i + 1])) { if (el.parentNode) el.parentNode.removeChild(el); return; } const t = tr[`${d}:${i}`]; if (t) applyMarked(el, t, !keep.has(`${d}:${i}`)); else if (el.getAttribute('data-btr')) applyMarked(el, toMarked(el).marked); });
       const root = doc.documentElement;
       if (root.hasAttribute('lang')) root.setAttribute('lang', 'bg');
       if (root.hasAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang')) root.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:lang', 'bg');
