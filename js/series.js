@@ -200,7 +200,7 @@ const Series = (() => {
       if (!c) { c = { name: e.name, aliases: e.aliases || [] }; a.characters.push(c); }
       // прякорите от поредицата + новите от тази книга (за превода и за проверката на имената)
       const al = [...(c.aliases || []), ...(e.aliases || [])].filter((x, k, arr) => x && arr.findIndex((y) => norm(y) === norm(x)) === k && norm(x) !== norm(c.name));
-      Object.assign(c, { aliases: al, bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
+      Object.assign(c, { aliases: al, seriesName: e.name, bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
       if (e.pron) { c.pron = e.pron; c.pronFound = true; }
       delete c.auto;
     });
@@ -226,10 +226,11 @@ const Series = (() => {
     const add = [];
     const s = load()[p.series];
     for (const c of (a.characters || []).filter((x) => x.fromSeries && !x.userSet)) {
-      const e = s && s.entries.find((y) => !y.del && eKey(y) === 'c:' + norm(c.name));
+      const e = s && s.entries.find((y) => !y.del && eKey(y) === 'c:' + norm(c.seriesName || c.name));
       if (!e) continue;
       const have = new Set([e.name, ...(e.aliases || [])].map(norm));
-      const fresh = (c.aliases || []).filter((x) => x && !have.has(norm(x)));
+      // и името от тази книга, ако е друго („Gavin Wilder“ за „Gavin“)
+      const fresh = [c.name, ...(c.aliases || [])].filter((x, k, arr) => x && !have.has(norm(x)) && arr.findIndex((y) => norm(y) === norm(x)) === k);
       if (fresh.length) add.push([eKey(e), fresh]);
     }
     if (add.length) update(p.series, (s2) => { for (const [k, fresh] of add) { const e = s2.entries.find((y) => eKey(y) === k); if (e) { e.aliases = [...(e.aliases || []), ...fresh]; e.u = Date.now(); } } });
