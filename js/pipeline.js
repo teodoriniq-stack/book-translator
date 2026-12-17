@@ -157,9 +157,12 @@ const Pipeline = (() => {
     // произношение на необичайни имена (търсене в интернет) — без вече потвърдените от поредицата
     const names = a.characters.filter((c) => c.unusual_name && !c.fromSeries).map((c) => c.name).slice(0, 40);
     if (names.length && Settings.get().searchNames !== false) {
-      emit(p, 'Търся в интернет как авторът произнася имената…');
+      // анализът праща цялата книга и веднага след него Google отказва с „лимит за минута“ (дневник 16–17.12.2026):
+      // чакаме минута и пробваме само веднъж — търсенето е по желание, без него имената пак се превеждат
+      emit(p, 'Изчаквам една минута, за да не хабя лимита, после търся в интернет как авторът произнася имената…');
+      await new Promise((r) => setTimeout(r, 65000));
       try {
-        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена' });
+        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена', minuteRetries: 0 });
         const arr = Gemini.parseJSON(r.text);
         for (const it of Array.isArray(arr) ? arr : []) {
           const c = a.characters.find((x) => x.name.toLowerCase() === String(it.source || '').toLowerCase());
