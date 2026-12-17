@@ -169,6 +169,13 @@ const Series = (() => {
     const free = (x) => !taken.has(x) && !own.has(norm(x.name));
     const first = (n) => norm(n).split(' ')[0];
     const oneWord = (n) => norm(n).split(' ').length === 1;
+    // „Gavin“ от „Gavin Draper“ → „Гавин“ от „Гавин Дрейпър“ (само ако думите си съответстват една към една)
+    const partBg = (e, name) => {
+      const en = norm(e.name).split(' '), bgw = String(e.bg || '').trim().split(/\s+/), want = norm(name).split(' ');
+      if (!e.bg || en.length !== bgw.length || en.length < 2) return '';
+      const idx = want.map((w) => en.indexOf(w));
+      return idx.every((k) => k >= 0) ? idx.map((k) => bgw[k]).join(' ') : '';
+    };
     const tests = [
       (x, i) => !taken.has(x) && norm(x.name) === norm(ents[i].name),
       (x, i) => free(x) && names[i].includes(norm(x.name)),
@@ -200,7 +207,16 @@ const Series = (() => {
       if (!c) { c = { name: e.name, aliases: e.aliases || [] }; a.characters.push(c); }
       // прякорите от поредицата + новите от тази книга (за превода и за проверката на имената)
       const al = [...(c.aliases || []), ...(e.aliases || [])].filter((x, k, arr) => x && arr.findIndex((y) => norm(y) === norm(x)) === k && norm(x) !== norm(c.name));
-      Object.assign(c, { aliases: al, seriesName: e.name, bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
+      // героят в книгата е с друго име от записа (прякор „Ram“ на „Quinton Rambor“, само „Gavin“ на „Gavin Draper“):
+      // не му даваме пълното българско име, а неговото собствено (иначе „Ram“ ставаше „Куинтън Рамбор“, 27011)
+      const same = norm(c.name) === norm(e.name);
+      const part = same ? '' : partBg(e, c.name);
+      let bg = same ? (e.bg || c.bg) : (part || c.bg || e.bg);
+      // прякор с изписване от анализа, различно от записа -> питаме те (във „Как да се пишат имената?“), не решаваме сами
+      const ask = !same && !part && c.bg && e.bg && c.bg !== e.bg && !c.userSet;
+      if (!same) { c.sameAs = e.name; c.sameAsBg = e.bg || ''; } else { delete c.sameAs; delete c.sameAsBg; }
+      Object.assign(c, { aliases: al, seriesName: e.name, bg, gender: e.gender || c.gender, role: c.role || e.role || '' });
+      if (ask) delete c.fromSeries; else c.fromSeries = e.src || 'auto';
       if (e.pron) { c.pron = e.pron; c.pronFound = true; }
       delete c.auto;
     });

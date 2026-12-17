@@ -74,7 +74,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
     const terms = Glossary.over(a.terms).filter((t) => mentions(lower, [t.en]));
     const prefs = [...(p.prefs || []), ...(p.series ? Series.prefs(p.series) : []), ...Glossary.prefs()];
     let s = `BOOK\n${bookInfo(p)}\n`;
-    if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
+    if (chars.length) s += `\nCHARACTER MAP (English → Bulgarian, gender, role)\n` + chars.map((c) => `- ${c.name}${c.aliases && c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : ''} → ${c.bg || '?'}${c.sameAs ? ` (same person as ${c.sameAs} → ${c.sameAsBg || '?'}; write „${c.bg || c.name}“ where the original says ${c.name})` : ''}; ${GENDER[c.gender] || c.gender || '?'}${c.role ? '; ' + c.role : ''}`).join('\n') + '\n';
     if (terms.length) s += `\nGLOSSARY\n` + terms.map((t) => `- ${t.en} → ${t.bg}${t.note ? ' (' + t.note + ')' : ''}`).join('\n') + '\n';
     const ser = p.series && Series.get(p.series);
     if (ser && (ser.style || (ser.examples || []).length)) {

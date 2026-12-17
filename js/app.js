@@ -410,7 +410,7 @@ const App = (() => {
     const val = (c, f) => (f === 'lat' ? c.name : f === 'tr' ? c.meaning_bg : (c.bgCyr || c.bg || c.name));
     const radio = (i, f, c, label) => `<label class="opt"><input type="radio" name="nm-${i}" value="${f}" ${def(c) === f ? 'checked' : ''}> ${esc(label)}</label>`;
     const rows = ask.map(({ c, i }) => `<tr data-i="${i}" data-kind="${isNick(c) ? 'nick' : 'name'}">
-        <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.role, c.pron ? 'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
+        <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.sameAs ? `същият герой като ${c.sameAs}${c.sameAsBg ? ' (' + c.sameAsBg + ')' : ''} от поредицата` : '', c.role, c.pron ?'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
         <td>${radio(i, 'cyr', c, c.bgCyr || c.bg || '?')}</td>
         <td>${c.meaning_bg ? radio(i, 'tr', c, c.meaning_bg) : '<span class="muted">—</span>'}</td>
         <td><input class="nm-out" value="${esc(val(c, def(c)))}"></td></tr>`).join('');

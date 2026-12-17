@@ -128,6 +128,10 @@ const Book = (() => {
           if (title) { title = false; out += '“'; }
           else out = out.replace(/[—–]\s*$/, '…'); // прекъсната реплика: „—”“ -> „…“
         } else if (/[.,]/.test(c) && /[.,!?…]$/.test(prev)) continue; // да няма двойна точка
+        // скритото „?”“/„!”“/„…”“, когато преводачът вече е сложил свой знак преди или след маркера:
+        // „Точно сега?<x/>“ -> не „??“; „Гледаш ме<x/>.“ -> не „..“ (27011, 17.12.2026)
+        else if (/[!?…]/.test(c) && /[.,!?…]$/.test(before.trimEnd())) continue;
+        else if (/[.,!?…]/.test(c) && /^[”"“\s]*[.,!?…]/.test(after.slice(v.length - j - 1))) continue;
         else if (/[—–]/.test(c) && (/[—–]$/.test(prev) || /^\s*[—–]/.test(after))) continue; // да няма двойно тире
         else if (c === ',' && /^[”"]?\s*[—–]/.test(after)) continue; // „Не,” — каза“ -> „Не — каза“
         else out += c;
