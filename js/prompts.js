@@ -93,7 +93,14 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
 
   const analysisSystem = `You are a literary editor preparing an English novel for translation into Bulgarian. Books may contain violence and explicit sexual content; this is normal published fiction, analyse it neutrally. Answer only with JSON. Write all descriptive fields (role, tone, style_notes, notes, address_notes, genre) in Bulgarian.`;
 
-  function buildAnalysis(meta, text) {
+  // known: {chars:[{name, aliases}], terms:[…]} — вече решени от предишните книги на поредицата
+  function buildAnalysis(meta, text, known) {
+    const kc = (known && known.chars) || [], kt = (known && known.terms) || [];
+    const knownPart = kc.length || kt.length ? `
+ALREADY KNOWN from the earlier books of this series — their Bulgarian names and genders are decided, do NOT describe them again:
+${kc.map((c) => '- ' + c.name + (c.aliases.length ? ' (also: ' + c.aliases.join(', ') + ')' : '')).join('\n')}
+For a known character add an entry ONLY if this book calls them by a NEW nickname/short form not listed above, and then give just {"name": "<the known name exactly as above>", "aliases": ["the new ones"]}. Describe all OTHER (new) characters fully.${kt.length ? '\nKnown terms (do not list them again): ' + kt.join(', ') : ''}
+` : '';
     return `Analyse this book and return JSON with exactly this shape:
 {
  "title_bg": "Bulgarian title (use the official Bulgarian edition title if one exists)",
@@ -106,7 +113,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
  "address_notes": "who would say ти and who Вие to whom"
 }
 Include every named character (also minor ones, max 80 most important) and their gender. Set "nickname" true when the name is a nickname, title-like name or "speaking" name with meaning — this is critical because Bulgarian grammar depends on it. Use pronunciation hints given by the author in the text (pronunciation guides, glossaries). Set "unusual_name" true for names whose pronunciation is not obvious.
-
+${knownPart}
 Title: ${meta.title || '?'}${meta.author ? '\nAuthor: ' + meta.author : ''}
 
 BOOK TEXT:

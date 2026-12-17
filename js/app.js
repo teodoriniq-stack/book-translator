@@ -57,7 +57,7 @@ const App = (() => {
   }
 
   // ---------- Библиотека ----------
-  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената', decide: '✋ Чака решение', waiting: '⏳ Чака лимита да се поднови' };
+  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената', series: '✋ Чака да избереш поредицата', decide: '✋ Чака решение', waiting: '⏳ Чака лимита да се поднови' };
 
   async function renderLibrary() {
     $('#keyWarning').classList.toggle('hidden', !!Settings.get().key);
@@ -88,7 +88,8 @@ const App = (() => {
       await DB.putFile(id, ab);
       await DB.putProject(p);
       location.hash = 'project/' + id;
-      if (Settings.get().key) Pipeline.run(id);
+      // не пускаме анализа веднага: първо можеш да свържеш поредица или да качиш българските книги (нейно желание 17.12.2026)
+      UI.toast('Книгата е заредена. Свържи я с поредица, ако трябва, и натисни „Започни превода“.', 6000);
     } catch (e) {
       console.error(e);
       UI.toast('Грешка: ' + e.message, 6000);
@@ -154,7 +155,7 @@ const App = (() => {
         </div>
         <div class="actions">
           ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
-            : ['review', 'decide'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
+            : ['review', 'decide', 'series'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
           <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
           <button id="btnCheck" class="btn" ${pr.done && !running ? '' : 'disabled'} title="Търси разместени абзаци, латиница, повторени думи, грешен род, различно писани имена и термини. Не харчи лимит.">🔍 Провери превода</button>
           <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
@@ -180,6 +181,8 @@ const App = (() => {
         ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
       </div>
       ${p.check && !running ? checkPanel(p) : ''}
+      ${p.status === 'new' && !running ? `<div class="notice">Книгата още не е започнала — нищо от лимита не е похарчено. Ако е от поредица, свържи я отгоре (или първо качи българските книги в <a href="#series">Поредици</a>), за да ползва вече решените имена. После натисни <b>„▶ Започни превода“</b>.</div>` : ''}
+      ${p.status === 'series' && !running ? seriesAsk(p) : ''}
       ${p.status === 'review' && a ? nameReview(p) : ''}
       ${p.status === 'decide' ? decidePanel(p) : ''}
       ${a ? `
@@ -282,11 +285,16 @@ const App = (() => {
       await Series.pull();
       if (q.analysis) { Series.applyTo(q); Series.collectFrom(q); }
       Series.addBook(q.series, q.meta.title);
+      // чакаше въпроса „от коя поредица е“ -> вече е отговорено, продължаваме
+      const resume = q.status === 'series';
+      if (resume) { q.seriesAsked = true; delete q.seriesCands; q.status = 'paused'; }
       await DB.putProject(q);
       UI.toast('Книгата е свързана с поредицата');
-      renderProject(id);
+      if (resume) Pipeline.run(id);
+      setTimeout(() => renderProject(id), 100);
     });
     bindNameReview(p, id);
+    bindSeriesAsk(p, id);
     bindDecide(p, id);
     const lt = $('#liveTimer', v); if (lt) lt.textContent = liveTimerText(p);
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
@@ -364,6 +372,30 @@ const App = (() => {
       const q = await Pipeline.load(id);
       if (b.dataset.decide === 'lite') { q.allowLite = true; await DB.putProject(q); Pipeline.run(id); }
       else { q.allowLite = false; q.status = 'waiting'; q.resumeAt = q.resumeAt || Pipeline.nextReset(); await DB.putProject(q); }
+      setTimeout(() => renderProject(id), 100);
+    }));
+  }
+
+  // ---------- От коя поредица е книгата (пита се преди анализа, ако авторът вече има поредица) ----------
+  function seriesAsk(p) {
+    const list = (p.seriesCands || []).map((k) => ({ k, s: Series.get(k) })).filter((x) => x.s);
+    const count = (s) => (s.entries || []).filter((e) => e.kind === 'c' && !e.del).length;
+    return `<div class="panel review" id="seriesAsk">
+      <h3>📚 От поредица ли е тази книга?</h3>
+      <p class="small">В речника вече има поредица от ${esc(p.meta.author || 'този автор')}. Ако книгата е от нея, анализът ще знае вече решените имена и ще пита само за новите герои.</p>
+      <div class="actions">${list.map((x) => `<button class="btn primary" data-ser="${esc(x.k)}">Да — ${esc(x.s.name)} (${count(x.s)} героя)</button>`).join('')}
+        <button class="btn" data-ser="">Не, друга или самостоятелна</button></div>
+    </div>`;
+  }
+  function bindSeriesAsk(p, id) {
+    const box = $('#seriesAsk');
+    if (!box) return;
+    box.querySelectorAll('[data-ser]').forEach((b) => b.addEventListener('click', async () => {
+      const q = await Pipeline.load(id);
+      q.seriesAsked = true; delete q.seriesCands; q.status = 'paused';
+      if (b.dataset.ser) { q.series = b.dataset.ser; Series.addBook(q.series, q.meta.title); }
+      await DB.putProject(q);
+      Pipeline.run(id);
       setTimeout(() => renderProject(id), 100);
     }));
   }

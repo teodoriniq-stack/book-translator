@@ -168,6 +168,7 @@ const Series = (() => {
     const taken = new Set();
     const free = (x) => !taken.has(x) && !own.has(norm(x.name));
     const first = (n) => norm(n).split(' ')[0];
+    const oneWord = (n) => norm(n).split(' ').length === 1;
     const tests = [
       (x, i) => !taken.has(x) && norm(x.name) === norm(ents[i].name),
       (x, i) => free(x) && names[i].includes(norm(x.name)),
@@ -176,6 +177,16 @@ const Series = (() => {
       // 4) общ прякор само ако и първото име е същото: „Everleigh Davenport Harper“ ↔ „Everleigh Harper“ по „24690“,
       //    но не ↔ „Vicolette“, на която моделът по грешка беше дал прякора „24690“ (ставаше „Виколет“)
       (x, i) => free(x) && first(x.name) === first(ents[i].name) && (x.aliases || []).some((al) => names[i].includes(norm(al))),
+      // 5) само първото име („Everleigh“ ↔ „Everleigh Harper“): ако едното е от една дума, в двата списъка има само по един
+      //    с това първо име и родът не си противоречи. Без числа („Scout 14“ ≠ „Scout 7“).
+      (x, i) => {
+        const f = first(x.name), e = ents[i];
+        if (!free(x) || !f || /\d/.test(x.name + e.name) || f !== first(e.name)) return false;
+        if (!oneWord(x.name) && !oneWord(e.name)) return false;
+        if (ents.filter((y) => first(y.name) === f).length !== 1 || a.characters.filter((y) => first(y.name) === f).length !== 1) return false;
+        const g = (v) => (v === 'male' || v === 'female' ? v : '');
+        return !g(x.gender) || !g(e.gender) || g(x.gender) === g(e.gender);
+      },
     ];
     for (const t of tests) {
       ents.forEach((e, i) => {
@@ -187,7 +198,9 @@ const Series = (() => {
     ents.forEach((e, i) => {
       let c = match[i];
       if (!c) { c = { name: e.name, aliases: e.aliases || [] }; a.characters.push(c); }
-      Object.assign(c, { bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
+      // прякорите от поредицата + новите от тази книга (за превода и за проверката на имената)
+      const al = [...(c.aliases || []), ...(e.aliases || [])].filter((x, k, arr) => x && arr.findIndex((y) => norm(y) === norm(x)) === k && norm(x) !== norm(c.name));
+      Object.assign(c, { aliases: al, bg: e.bg || c.bg, gender: e.gender || c.gender, role: c.role || e.role || '', fromSeries: e.src || 'auto' });
       if (e.pron) { c.pron = e.pron; c.pronFound = true; }
       delete c.auto;
     });
@@ -209,11 +222,39 @@ const Series = (() => {
       ...(a.characters || []).filter((c) => !c.fromSeries || c.userSet).map((c) => ({ kind: 'c', name: c.name, aliases: c.aliases || [], bg: c.bg, gender: c.gender, role: c.role, pron: c.pronFound ? c.pron : undefined, src: c.userSet ? 'user' : 'auto' })),
       ...(a.terms || []).filter((t) => !t.fromSeries || t.userSet).map((t) => ({ kind: 't', name: t.en, bg: t.bg, note: t.note, src: t.userSet ? 'user' : 'auto' })),
     ]);
+    // нови прякори на вече познати герои -> добавят се към записа им (името и изписването не се пипат)
+    const add = [];
+    const s = load()[p.series];
+    for (const c of (a.characters || []).filter((x) => x.fromSeries && !x.userSet)) {
+      const e = s && s.entries.find((y) => !y.del && eKey(y) === 'c:' + norm(c.name));
+      if (!e) continue;
+      const have = new Set([e.name, ...(e.aliases || [])].map(norm));
+      const fresh = (c.aliases || []).filter((x) => x && !have.has(norm(x)));
+      if (fresh.length) add.push([eKey(e), fresh]);
+    }
+    if (add.length) update(p.series, (s2) => { for (const [k, fresh] of add) { const e = s2.entries.find((y) => eKey(y) === k); if (e) { e.aliases = [...(e.aliases || []), ...fresh]; e.u = Date.now(); } } });
+  }
+  // Поредиците на същия автор („A. A. Dark“ = „Dark, A. A.“)
+  const authorKey = (s) => norm(s).split(' ').filter(Boolean).sort().join(' ');
+  function byAuthor(author) {
+    const k = authorKey(author);
+    if (!k) return [];
+    return Object.entries(load()).filter(([, s]) => s && authorKey(s.author) === k && (s.entries || []).some((e) => e.kind === 'c' && !e.del)).map(([key, s]) => ({ key, ...s }));
+  }
+  // Вече решените герои и термини — за анализа на нова книга от поредицата
+  function known(key) {
+    const s = load()[key];
+    if (!s) return null;
+    const live = (s.entries || []).filter((e) => !e.del);
+    return {
+      chars: live.filter((e) => e.kind === 'c').map((e) => ({ name: e.name, aliases: e.aliases || [] })),
+      terms: live.filter((e) => e.kind === 't').map((e) => e.name),
+    };
   }
 
   return {
     norm, load, list: () => Object.entries(load()).map(([key, s]) => ({ key, ...s })), get: (k) => load()[k],
-    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, applyTo, collectFrom,
+    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, applyTo, collectFrom, byAuthor, known,
     prefs: (k) => ((load()[k] || {}).prefs || []).filter((x) => !x.del),
     pull, push, cloudOn: () => !!cloudCfg(), syncState: () => syncState, on: (f) => listeners.add(f), rpc,
   };

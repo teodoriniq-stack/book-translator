@@ -134,8 +134,11 @@ const Pipeline = (() => {
     const MAX = 500000;
     const text = all.length <= MAX ? all : all.slice(0, MAX * 0.75) + '\n[…]\n' + all.slice(-MAX * 0.25);
     let a = {};
+    // книга от позната поредица: анализът получава вече решените имена и описва само новите герои
+    let known = null;
+    if (p.series) { emit(p, 'Зареждам речника на поредицата…'); await Series.pull(); known = Series.known(p.series); }
     try {
-      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768, tag: 'анализ' });
+      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text, known), json: true, temperature: 0.2, maxTokens: 32768, tag: 'анализ' });
       if (!r.blocked) { a = Gemini.parseJSON(r.text); a.ok = true; }
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e; // връзка/лимит -> опитваме пак по-късно, не продължаваме без карта на героите
@@ -515,6 +518,17 @@ const Pipeline = (() => {
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
       Gemini.note(`пускам „${(p.meta && p.meta.title) || ''}“ (${progress(p).pct}%)${allowLite ? ', разрешен по-слаб модел' : ''}`);
+      // нова книга от автор, който вече има поредица в речника -> питаме преди анализа (иначе моделът можеше
+      // да кръсти поредицата другояче и сайтът тихо правеше нова празна поредица)
+      if (!p.analysis && !p.series && !p.seriesAsked) {
+        await Series.pull();
+        const cands = Series.byAuthor(p.meta && p.meta.author);
+        if (cands.length) {
+          p.status = 'series'; p.seriesCands = cands.map((s) => s.key);
+          Gemini.note(`„${(p.meta && p.meta.title) || ''}“: питам от коя поредица е`);
+          return;
+        }
+      }
       await chooseModel(p);
       if (!p.analysis || (!p.analysis.ok && !(p.analysis.characters || []).length)) {
         p._run = { phase: 'analysis', t0: Date.now() };
