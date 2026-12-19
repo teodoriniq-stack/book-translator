@@ -121,6 +121,43 @@ const Checker = (() => {
     return t;
   }
 
+  // Непознати думи без измислените: имена (главна буква в изречението), картата и речниците, думи с поне 3 срещания
+  // в книгата, думи, които звучат като английската в абзаца („гривърн“ – gryvern), и приетите с „Наред е“
+  const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sht', ъ: 'u', ь: '', ю: 'yu', я: 'ya', ѝ: 'i' };
+  const soundsLike = (w, en) => {
+    const a = [...w].map((c) => LAT[c] || '').join('').replace(/(?:ite|ata|iya|iyat|ut|a|i|e|o)$/, '');
+    return a.length >= 4 && (en.toLowerCase().match(/[a-z]{4,}/g) || []).some((x) => { const e = x.replace(/ph/g, 'f').replace(/ck|c(?![hei])/g, 'k').replace(/y/g, 'i').replace(/(?:s|e|es)$/, ''); const f = a.replace(/y/g, 'i'); return e[0] === f[0] && lev(e, f) <= Math.floor(Math.min(e.length, f.length) / 3); });
+  };
+  function misspelled(p, blocks) {
+    const stem = (w) => w.slice(0, Math.max(4, w.length - 2)), skip = new Set(), ok = new Set();
+    const learn = (s) => { for (const w of (s || '').toLowerCase().match(/\p{L}+/gu) || []) skip.add(stem(w)); };
+    for (const c of (p.analysis && p.analysis.characters) || []) { learn(c.bg); learn(c.meaning_bg); }
+    for (const t of Glossary.over(p.analysis && p.analysis.terms)) learn(t.bg);
+    if (p.series) for (const e of (Series.get(p.series) || {}).entries || []) learn(e.bg);
+    const found = new Map(), seen = new Map();
+    for (const b of blocks) {
+      const s = strip(b.tr);
+      for (const m of s.matchAll(/(?<![\p{L}\d’'-])[А-Яа-яѝ]+(?:-[А-Яа-яѝ]+)*(?![\p{L}\d’'])/gu)) {
+        const raw = m[0], w = raw.toLowerCase();
+        if (w.length < 4) continue;
+        if (b.checkedOk === b.tr) { ok.add(w); continue; }
+        if (!seen.has(w)) seen.set(w, Spell.known(w) || w.split('-').every((q) => q.length < 3 || Spell.known(q)));
+        if (seen.get(w)) continue;
+        const next = s[m.index + raw.length] || '', prev = s[m.index - 1] || '';
+        const e = found.get(w) || { w, b, n: 0, name: false };
+        e.n++;
+        if (/^[А-Я]/.test(raw) && /[\p{Ll},;:] „?$/u.test(s.slice(0, m.index))) e.name = true;
+        // накъсана реч: „некомф…“, „м-мамо“, „шшшт“
+        if (/[…—-]/.test(next) || /[…—-]/.test(prev) || /^(\p{L})-\1/u.test(w) || /(\p{L})\1\1/u.test(w)) e.name = true;
+        found.set(w, e);
+      }
+    }
+    const family = new Map();
+    for (const e of found.values()) family.set(e.w.slice(0, 5), (family.get(e.w.slice(0, 5)) || 0) + e.n);
+    return [...found.values()].filter((e) => !e.name && !ok.has(e.w) && !skip.has(stem(e.w)) && family.get(e.w.slice(0, 5)) < 3 && !soundsLike(e.w, e.b.plain || ''))
+      .map((e) => ({ ...e, near: Spell.suggest(e.w) }));
+  }
+
   // Основната проверка. mark=true -> отбелязва абзаците с ⚠ (st='flag', note)
   function run(p, { mark = true } = {}) {
     const items = []; // {kind, text, ids, fix?}
@@ -370,6 +407,13 @@ const Checker = (() => {
       const differ = [];
       for (const list of same.values()) { if (list.length < 2) continue; for (const x of list.slice(1)) if (x.b !== list[0].b && !differ.includes(x.b) && !alike(norm(x.t), norm(list[0].t))) { differ.push(x.b); flag(x.b, `Същият ред по-рано в книгата е преведен: „${list[0].t}“. Уеднакви го.`); } }
       if (differ.length) add('repeat', `Повторен ред от оригинала, преведен различно: ${differ.length} абзаца.`, differ.map((b) => b.id));
+    }
+
+    // 6. правопис по българския речник (spell.js): само ⚠, нищо не се сменя
+    if (typeof Spell !== 'undefined' && Spell.ready()) {
+      const list = misspelled(p, blocks);
+      for (const x of list) flag(x.b, `Непозната дума „${x.w}“${x.near.length ? ` — може би „${x.near.join('“ или „')}“?` : ' — виж дали е вярна.'}`);
+      if (list.length) add('spell', `Думи, които ги няма в българския речник: ${list.length} (${list.slice(0, 12).map((x) => x.w).join(', ')}${list.length > 12 ? '…' : ''}). Измислените имена и същества се пропускат; ако думата е вярна, натисни „Наред е“.`, list.map((x) => x.b.id));
     }
 
     if (mark) apply(p, flags);

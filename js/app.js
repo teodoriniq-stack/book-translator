@@ -228,6 +228,7 @@ const App = (() => {
     on('#btnCheck', async () => {
       const q = await Pipeline.load(id);
       Series.applyTo(q); // поправеното в речника на поредицата важи веднага и за вече преведена книга
+      await Spell.load(); // българският речник (само първия път)
       const r = Checker.run(q);
       await DB.putProject(q);
       UI.toast(r.items.length ? `Проверката намери ${r.flagged} абзаца за преглед` : 'Проверката не намери проблеми ✓', 5000);
@@ -244,6 +245,7 @@ const App = (() => {
         const n = Checker.resetForRetranslation(q, it.fix.ids);
         UI.toast(`${n} абзаца ще се преведат наново, когато натиснеш „Продължи превода“`, 6000);
       }
+      await Spell.load();
       Checker.run(q);
       await DB.putProject(q);
       renderProject(id);

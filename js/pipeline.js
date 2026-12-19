@@ -577,7 +577,7 @@ const Pipeline = (() => {
       allowLite = true;
       delete p._run;
       // автоматична проверка на преведеното (без заявки към Gemini)
-      try { if (typeof Checker !== 'undefined' && p.blocks.some((b) => b.tr)) Checker.run(p); } catch (e) { console.warn('Проверка:', e); }
+      try { if (typeof Checker !== 'undefined' && p.blocks.some((b) => b.tr)) { await Spell.load(); Checker.run(p); } } catch (e) { console.warn('Проверка:', e); }
       running.delete(id);
       document.removeEventListener('visibilitychange', relock);
       if (lock) lock.release().catch(() => {});
