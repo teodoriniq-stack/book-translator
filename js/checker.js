@@ -102,9 +102,44 @@ const Checker = (() => {
       return m[0] === m[0].toUpperCase() && /\p{L}/u.test(m[0]) ? out[0].toUpperCase() + out.slice(1) : out;
     }).replace(/(?<!\p{L})(д)об(?:ър|ри) (?=(?:два|три|четири|пет|шест|седем|осем|девет|десет)\p{L}* (?:инча|фута|ярда|мили))/giu, (m, d) => (d === 'Д' ? 'Цели ' : 'цели '));
   }
+  // Термини, които речникът пише с главна буква („Имперец“, „Лечител“): в някои глави моделът ги пише с малка.
+  // Само ако книгата ги пише с главна поне 4 пъти по-често.
+  function capTerms(p) {
+    const out = [];
+    for (const t of Glossary.over(p.analysis && p.analysis.terms)) {
+      if (!/^[A-Z][a-z]{2,}$/.test(t.en || '') || !/^[А-Я][а-яѝ]{4,}$/.test(t.bg || '')) continue;
+      // титлите („Господар“, „Главна господарка“) имат отделна проверка по-долу; „Обикновен“, „Елитен“ са и обикновени думи
+      if (t.bg.length < 6 || /^Господар/.test(t.bg) || /(?:ен|ни|на|ски|ска)$/.test(t.bg)) continue;
+      // само окончания за член, число и обръщение: „лумноски“, „емарионци“ от „Лумнос“, „Емарион“ са с малка
+      const base = /ец$/.test(t.bg) ? t.bg.slice(1, -2) + '(?:ец(?:а|ът|о)?|ци(?:те)?)'
+        : /[аяое]$/.test(t.bg) ? t.bg.slice(1, -1) + '(?:а|я|о|е|и|та|ята|то|ите|ове|овете)'
+        : t.bg.slice(1) + '(?:а|я|ът|ят|и|ите|о|ю|е|ове|овете)?';
+      const bg = new RegExp(`(?<![\\p{L}-])([${t.bg[0]}${t.bg[0].toLowerCase()}])(${base})(?!\\p{L})`, 'gu');
+      const en = new RegExp(`(?<![A-Za-z])${t.en}(?:s|es)?(?![a-z])`, 'g'), low = new RegExp(`(?<![A-Za-z])${t.en.toLowerCase()}(?:s|es)?(?![a-z])`);
+      let up = 0, lo = 0;
+      for (const b of p.blocks) { if (!b.tr || !(b.plain || '').match(en)) continue; for (const m of strip(b.tr).matchAll(bg)) { if (m[1] === t.bg[0]) up++; else lo++; } }
+      if (lo && up >= 4 && up >= lo * 4) out.push({ bg, en, low });
+    }
+    return out;
+  }
+  // заглавието на книгата, останало на английски („Fearful“ в „За авторката“ и в менюто)
+  function titlePair(p) {
+    const short = (s) => (s || '').split(/[:(]/)[0].trim();
+    const en = short(p.meta && p.meta.title), bg = short(p.analysis && p.analysis.title_bg);
+    return /^[A-Z][A-Za-z’' ]{3,}$/.test(en) && /^[А-Я]/.test(bg) && !/[A-Za-z]/.test(bg) ? { re: new RegExp(`(?<![A-Za-z])${en}(?![A-Za-z])`, 'g'), bg } : null;
+  }
   // поправки, за които трябва и оригиналът
-  function withSource(b, t, capYou) {
+  function withSource(b, t, capYou, caps = [], title = null) {
     const en = b.plain || '';
+    for (const c of caps) {
+      const n = (en.match(c.en) || []).length;
+      // броят в двата текста да е равен, за да не се пипне обикновена дума („арената“ до „Арената“)
+      if (n && !c.low.test(en) && (strip(t).match(c.bg) || []).length === n) t = t.replace(c.bg, (m, a, rest) => a.toUpperCase() + rest);
+    }
+    if (title && !/copyright|trademark|©|www\.|https?:/i.test(en.replace(/@\S+|\S+\.com\S*/g, '')) && title.re.test(en)) { title.re.lastIndex = 0; t = t.replace(title.re, title.bg); }
+    if (title) title.re.lastIndex = 0;
+    // „If only he could tap into it.“ -> „Де да можеше…“ (само когато няма главно изречение „…, щеше да…“)
+    if (/\bIf only\b/.test(en)) t = t.replace(/(?<=^|[.!?…] |— )((?:<t\d+>)*)Само ако ((?:можеше|можех|можехме|можеха|знаеше|знаех|беше|бях|имаше|имах|използваше)(?!\p{L})[^.!?…]*[.!?…])/gu, (m, tag, rest) => (/(?<!\p{L})(?:щеше|щях|щяха|щяхме|би|бих|биха)(?!\p{L})/u.test(rest) ? m : tag + 'Де да ' + rest));
     // „every inch“ -> „всеки инч“ (мерките остават както в книгата)
     if (/\binch/i.test(en) && !METRIC_EN.test(en)) {
       if (/\bevery (?:\w+ and )?inch\b/i.test(en)) t = t.replace(/(?<!\p{L})(всеки(?: (?:негов|неин|мой|твой|свой|един))?) сантиметър(?!\p{L})/giu, '$1 инч');
@@ -170,9 +205,9 @@ const Checker = (() => {
     if (typeof Pipeline !== 'undefined' && Pipeline.keepPlaylist) Pipeline.keepPlaylist(p);
     const orig = (b) => b.mdl === 'оригинал';
     let autoFixed = 0;
-    const capYou = politeCaps(p);
-    for (const b of p.blocks) { if (!b.tr || orig(b)) continue; const t = withSource(b, Punct.polish(b.tr), capYou); if (t !== b.tr) { b.tr = t; autoFixed++; } }
-    if (autoFixed) add('auto', `Поправени автоматично: ${autoFixed} абзаца (латински букви, кавички „…“, със/във, инчове, „Ви“ с главна и познати грешки).`, []);
+    const capYou = politeCaps(p), caps = capTerms(p), title = titlePair(p);
+    for (const b of p.blocks) { if (!b.tr || orig(b)) continue; let t = Punct.polish(b.tr); const t2 = withSource(b, t, capYou, caps, title); if (t2 !== t) t = Punct.polish(t2); if (t !== b.tr) { b.tr = t; autoFixed++; } }
+    if (autoFixed) add('auto', `Поправени автоматично: ${autoFixed} абзаца (латински букви, кавички „…“, със/във, инчове, „Ви“ и термини с главна, заглавието и познати грешки).`, []);
     const blocks = p.blocks.filter((b) => b.tr && b.st !== 'new' && !orig(b) && !SKIP_DOC.test(titleOf(b)));
     const okLatin = allowedLatin(p);
 
@@ -356,7 +391,7 @@ const Checker = (() => {
 
     // 5. грешки, намерени при ръчните прегледи (19.12.2026, „Дванадесет“)
     {
-      const units = [], copper = [], yesno = [], cut = [], initials = [], counts = [], polite = [], cold = [];
+      const units = [], copper = [], yesno = [], cut = [], initials = [], counts = [], polite = [], cold = [], charge = [], calque = [];
       const people = ((p.analysis && p.analysis.characters) || []).filter((c) => /^[A-Z][a-z]{3,}/.test((c.name || '').split(' ')[0]));
       const allBg = new Set(people.flatMap((c) => (c.bg || '').split(' ')));
       const names = people.flatMap((c) => { const en = c.name.split(' '), bg = (c.bg || '').split(' '); return en.length === bg.length ? en.map((w, i) => ({ en: w, bg: bg[i] })) : []; }).filter((n) => n.bg.length >= 4 && /^[А-Я]/.test(n.bg));
@@ -382,6 +417,10 @@ const Checker = (() => {
         const near = cw ? blocks.slice(Math.max(0, bi - 3), bi + 3).flatMap((x) => strip(x.tr).split(/[—.!?…„“:]+/)).map((x) => (x.match(/\p{L}+/gu) || []).length) : [];
         if (cw && /(?:две|три|четири|пет|шест) (?:\p{L}+ )?(?:думи|срички)/iu.test(bg) && (/syll/i.test(cw[2]) || !near.includes(NUMV[cw[1].toLowerCase()]))) { counts.push(b); flag(b, 'Текстът брои думи или срички — провери дали броят е верен и на български.'); }
         if (/(?<!\p{L})настина ли(?!\p{L})/iu.test(bg) && !/\b(?:cold|sick|ill)\b/i.test(en)) { cold.push(b); flag(b, '„Настина ли“ — вероятно трябва да е „Наистина ли“.'); }
+        // човек, когото някой пази („his assignment“), не е „задача“/„назначение“
+        if (/\b(?:assignment|charge)['’]s (?!end)|\b(?:guard|protect|shield|toward|beside|behind|at|of|with|to) (?:his|her|the king['’]s) (?:former )?(?:assignment|charge)\b|\b(?:his|her) (?:former )?assignment (?:is|was|on|over|against|then)\b/i.test(en) && /(?<!\p{L})(?:задача(?:та)?|назначение(?:то)?)(?!\p{L})/iu.test(bg)) { charge.push(b); flag(b, '„assignment“ тук може да е човек, когото пазят: „повереник“/„повереница“, а не „задача“ или „назначение“.'); }
+        const cq = bg.match(/(?<!\p{L})(?:какво се предполага да|не се ли предполага да|предполага ли се да|изискваше да знае)(?!\p{L})/iu);
+        if (cq) { calque.push(b); flag(b, `„${cq[0]}“ е буквален превод — по-добре „трябва да“, „настояваше“.`); }
         if (capYou && /^—/.test(bg)) { const said = speechOf(bg); if (!MANY.test(said) && (said.match(YOU_LOW) || []).length) polite.push(b); }
       }
       if (units.length) add('units', `Мерки, сменени на метри/сантиметри: ${units.length} абзаца. Трябва да са както в оригинала.`, units.map((b) => b.id));
@@ -391,6 +430,8 @@ const Checker = (() => {
       if (initials.length) add('initial', `Инициали на латиница: ${initials.length} абзаца.`, initials.map((b) => b.id));
       if (counts.length) add('count', `Изброени думи/срички: ${counts.length} абзаца.`, counts.map((b) => b.id));
       if (cold.length) add('typo', `Вероятна печатна грешка: ${cold.length} абзаца.`, cold.map((b) => b.id));
+      if (charge.length) add('charge', `Човек, наречен „задача“ или „назначение“: ${charge.length} абзаца.`, charge.map((b) => b.id));
+      if (calque.length) add('calque', `Буквален превод („какво се предполага да…“): ${calque.length} абзаца.`, calque.map((b) => b.id));
       if (polite.length >= 3) { add('polite', `„ви/вас“ с малка буква в ${polite.length} реплики, а книгата пише „Ви/Вас“ с главна към един човек. Ако се говори на един човек, смени ги.`, polite.map((b) => b.id)); if (polite.length <= 15) polite.forEach((b) => flag(b, '„ви/вас“ с малка буква: към един човек е „Ви/Вас“, към няколко остава с малка.')); }
 
       // един и същ ред от оригинала (писмо, мото), преведен по различен начин
