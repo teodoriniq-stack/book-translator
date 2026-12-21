@@ -148,12 +148,32 @@ const Series = (() => {
     if (cloudCfg()) rpc('bt_delete', { p_key: key }).catch(() => {});
   }
 
+  // Заглавието на книгата, както е решено в речника на поредицата („Powerful“ -> „Силна“): само официално или поправено
+  // от нас. Иначе анализът сам измисляше друго („Могъща“, „Боязливи“).
+  const shortTitle = (t) => (t || '').split(/[:(]/)[0].trim();
+  function titleOf(key, title) {
+    const s = load()[key], t = norm(shortTitle(title));
+    if (!s || !t) return '';
+    const e = (s.entries || []).find((x) => !x.del && x.kind === 't' && x.bg && (RANK[x.src] || 1) > 1 && norm(x.name) === t);
+    return e ? e.bg : '';
+  }
+  // Заглавие, сменено на ръка в сайта, се помни в поредицата (официалното не се презаписва).
+  function setTitle(key, title, bg) {
+    const t = shortTitle(title), b = shortTitle(bg);
+    if (!key || !t || !b || !/[а-я]/i.test(b)) return;
+    const e = ((load()[key] || {}).entries || []).find((x) => eKey(x) === 't:' + norm(t));
+    if (e && !e.del && e.src === 'official') return;
+    upsert(key, [{ kind: 't', name: t, bg: b, src: 'user', note: 'САМО като заглавие на книга от поредицата; като обикновена дума се превежда според смисъла' }], true);
+  }
+
   // Прилага речника на поредицата върху анализа на книга.
   function applyTo(p) {
     const s = p.series && load()[p.series];
     if (!s || !p.analysis) return;
     const a = p.analysis;
     a.characters = a.characters || []; a.terms = a.terms || [];
+    const tb = !a.titleUser && titleOf(p.series, p.meta && p.meta.title); // смененото на ръка в книгата е с предимство
+    if (tb) a.title_bg = tb;
     const live = s.entries.filter((e) => !e.del);
     // имена, които в поредицата са отделни записи (напр. прякорът „The Blood Knight“ освен „Kalel Lornhelm“)
     const own = new Set(live.filter((x) => x.kind === 'c').map((x) => norm(x.name)));
@@ -271,7 +291,7 @@ const Series = (() => {
 
   return {
     norm, load, list: () => Object.entries(load()).map(([key, s]) => ({ key, ...s })), get: (k) => load()[k],
-    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, applyTo, collectFrom, byAuthor, known,
+    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, titleOf, setTitle, applyTo, collectFrom, byAuthor, known,
     prefs: (k) => ((load()[k] || {}).prefs || []).filter((x) => !x.del),
     pull, push, cloudOn: () => !!cloudCfg(), syncState: () => syncState, on: (f) => listeners.add(f), rpc,
   };

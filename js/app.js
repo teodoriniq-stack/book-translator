@@ -300,7 +300,7 @@ const App = (() => {
     bindDecide(p, id);
     const lt = $('#liveTimer', v); if (lt) lt.textContent = liveTimerText(p);
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
-    if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
+    if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value.trim(); q.analysis.titleUser = !!q.analysis.title_bg; await DB.putProject(q); if (q.series) Series.setTitle(q.series, q.meta.title, q.analysis.title_bg); });
     if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
   }
 
