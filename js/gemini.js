@@ -96,9 +96,9 @@ const Gemini = (() => {
 
   // Едно извикване. Връща {text, finish, blocked}.
   // счупени знаци (половин емоджи, управляващи символи) от книгата карат Gemini да върне „invalid argument“
-  const clean = (s) => (s || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
+  const clean = (s) => (s || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\u0000-\u0008\u000B\u000C\u000E-\u001F\xEF\xBF\xBE\xEF\xBF\xBF]/g, '');
 
-  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300, tag = 'заявка' }) {
+  async function generate({ key, model, system, prompt, json, schema, search, temperature = 0.4, maxTokens = 32768, delay = 6, timeoutSec = 300, tag = 'заявка', minuteRetries = 1 }) {
     useKey(key);
     prompt = clean(prompt); system = system && clean(system);
     let fixes = 0; // опити да се поправи отговор „Request contains an invalid argument“
@@ -113,7 +113,7 @@ const Gemini = (() => {
     const th = thinkingFor(model);
     if (th) body.generationConfig.thinkingConfig = th;
 
-    let tries = 0;
+    let tries = 0, minuteTries = 0;
     for (;;) {
       await throttle(delay);
       let r, j;
@@ -130,7 +130,7 @@ const Gemini = (() => {
       } catch (e) {
         if (e.name === 'AbortError') { logReq({ m: model, k: tag, ok: false, why: `не отговори за ${timeoutSec} сек.` }); sick.set(model, Date.now()); throw new OverloadedError(`Моделът ${model} не отговори навреме.`); }
         logReq({ m: model, k: tag, ok: false, why: 'няма връзка' });
-        if (++tries > 5) throw new Error('Няма връзка с интернет или Gemini не отговаря.');
+        if (++tries > 2) throw new Error('Няма връзка с интернет или Gemini не отговаря.');
         await sleep(5000 * tries); continue;
       }
       if (r.ok) {
@@ -150,16 +150,18 @@ const Gemini = (() => {
         const daily = details.some((d) => (d.violations || []).some((v) => /PerDay/i.test(v.quotaId || ''))) || /per day|daily/i.test(msg);
         if (daily) { exhausted.set(model, Date.now()); throw new QuotaError(`Дневният безплатен лимит за ${model} е изчерпан.`, true); }
         const ri = details.find((d) => d.retryDelay);
-        const ms = ri ? parseFloat(ri.retryDelay) * 1000 + 1000 : 30000;
-        if (++tries > 8) throw new QuotaError('Gemini постоянно отказва заради лимит на заявките.', false);
+        // Google брои и отказите: преди повтаряхме до 8 пъти на 30 сек. и „имена“ изяде 9 заявки (17.12.2026).
+        // Сега: най-много minuteRetries повторения и чак след цяла минута (тогава се подновява лимитът „на минута“).
+        const ms = Math.max(ri ? parseFloat(ri.retryDelay) * 1000 : 0, 60000) + 2000;
+        if (++minuteTries > minuteRetries) throw new QuotaError('Gemini отказа заради лимита за минута.', false);
         await sleep(ms); continue;
       }
       if (r.status === 503 || /high demand|overloaded/i.test(msg)) {
-        if (++tries <= 2) { await sleep(6000 * tries); continue; }
+        // Google брои и отказаните заявки (само ~20 на ден за модел) -> не повтаряме веднага, а минаваме на другия модел и чакаме
         sick.set(model, Date.now());
         throw new OverloadedError(`Моделът ${model} е претоварен в момента.`);
       }
-      if (r.status >= 500 && ++tries <= 6) { await sleep(8000 * tries); continue; }
+      if (r.status >= 500 && ++tries <= 1) { await sleep(8000 * tries); continue; }
       if ([400, 403, 404].includes(r.status) && /no longer available|not found|not supported|deprecated|retired|discontinued/i.test(msg) && !/API key/i.test(msg)) {
         const sug = (msg.match(/models\/[\w.-]*\w/g) || []).map((x) => x.slice(7)).filter((x) => x !== model);
         gone.add(model);

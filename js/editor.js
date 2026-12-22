@@ -150,7 +150,7 @@ const Editor = (() => {
     const nt = row.querySelector('.note'); if (nt) nt.remove();
     renderChapters();
     const d = diff(Book.stripMarks(before), Book.stripMarks(after));
-    if (!d.old || !d.neu || d.oldN > 4 || d.old === d.neu) return;
+    if (!d.old || !d.neu || d.oldN > 4 || d.old === d.neu || !Glossary.sanePref(d.old, d.neu)) return;
     const re = wordRe(d.old);
     const others = p.blocks.filter((x) => x !== b && x.tr && Book.stripMarks(x.tr).match(re));
     const count = others.reduce((s, x) => s + (Book.stripMarks(x.tr).match(re) || []).length, 0);

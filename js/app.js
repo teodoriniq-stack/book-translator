@@ -57,14 +57,14 @@ const App = (() => {
   }
 
   // ---------- Библиотека ----------
-  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената', decide: '✋ Чака решение', waiting: '⏳ Чака лимита да се поднови' };
+  const STATUS = { new: 'Нова', running: 'Превежда се…', paused: 'На пауза', done: 'Готова', review: '✋ Чака да избереш имената', series: '✋ Чака да избереш поредицата', decide: '✋ Чака решение', waiting: '⏳ Чака лимита да се поднови' };
 
   async function renderLibrary() {
     $('#keyWarning').classList.toggle('hidden', !!Settings.get().key);
     const list = (await DB.listProjects()).sort((a, b) => b.createdAt - a.createdAt);
     $('#projectList').innerHTML = list.length ? list.map((p) => {
       const pr = Pipeline.progress(p);
-      const st = Pipeline.isRunning(p.id) ? 'running' : p.status;
+      const st = Pipeline.isRunning(p.id) ? 'running' : p.status === 'running' ? 'paused' : p.status; // презаредена страница: преводът е прекъснат, не върви
       return `<a class="card" href="#project/${p.id}">
         <div class="card-title">${esc((p.analysis && p.analysis.title_bg) || p.meta.title || p.fileName)}</div>
         <div class="card-sub">${esc(p.meta.author || '')} · ${p.type.toUpperCase()}</div>
@@ -88,7 +88,8 @@ const App = (() => {
       await DB.putFile(id, ab);
       await DB.putProject(p);
       location.hash = 'project/' + id;
-      if (Settings.get().key) Pipeline.run(id);
+      // не пускаме анализа веднага: първо можеш да свържеш поредица или да качиш българските книги (нейно желание 17.12.2026)
+      UI.toast('Книгата е заредена. Свържи я с поредица, ако трябва, и натисни „Започни превода“.', 6000);
     } catch (e) {
       console.error(e);
       UI.toast('Грешка: ' + e.message, 6000);
@@ -154,7 +155,7 @@ const App = (() => {
         </div>
         <div class="actions">
           ${running ? '<button id="btnStop" class="btn">⏸ Пауза</button>'
-            : ['review', 'decide'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
+            : ['review', 'decide', 'series'].includes(p.status) ? '' : pr.done < pr.total ? `<button id="btnRun" class="btn primary">▶ ${pr.done ? 'Продължи' : 'Започни'} превода</button>` : ''}
           <button id="btnEdit" class="btn" ${pr.done ? '' : 'disabled'}>✏️ Преглед и редакция</button>
           <button id="btnCheck" class="btn" ${pr.done && !running ? '' : 'disabled'} title="Търси разместени абзаци, латиница, повторени думи, грешен род, различно писани имена и термини. Не харчи лимит.">🔍 Провери превода</button>
           <button id="btnDown" class="btn ${pr.done === pr.total ? 'primary' : ''}" ${pr.done ? '' : 'disabled'}>⬇ Изтегли ${p.type.toUpperCase()}</button>
@@ -180,6 +181,8 @@ const App = (() => {
         ${p.series ? `<a href="#series/${encodeURIComponent(p.series)}" class="small">Речник на поредицата →</a>` : '<span class="muted small">Свържи книгата с поредица, за да се ползват едни и същи имена във всички книги. Ако е от поредица, това става и автоматично.</span>'}
       </div>
       ${p.check && !running ? checkPanel(p) : ''}
+      ${p.status === 'new' && !running ? `<div class="notice">Книгата още не е започнала — нищо от лимита не е похарчено. Ако е от поредица, свържи я отгоре (или първо качи българските книги в <a href="#series">Поредици</a>), за да ползва вече решените имена. После натисни <b>„▶ Започни превода“</b>.</div>` : ''}
+      ${p.status === 'series' && !running ? seriesAsk(p) : ''}
       ${p.status === 'review' && a ? nameReview(p) : ''}
       ${p.status === 'decide' ? decidePanel(p) : ''}
       ${a ? `
@@ -224,6 +227,8 @@ const App = (() => {
     on('#btnEdit', () => { location.hash = 'edit/' + id; });
     on('#btnCheck', async () => {
       const q = await Pipeline.load(id);
+      Series.applyTo(q); // поправеното в речника на поредицата важи веднага и за вече преведена книга
+      await Spell.load(); // българският речник (само първия път)
       const r = Checker.run(q);
       await DB.putProject(q);
       UI.toast(r.items.length ? `Проверката намери ${r.flagged} абзаца за преглед` : 'Проверката не намери проблеми ✓', 5000);
@@ -240,6 +245,7 @@ const App = (() => {
         const n = Checker.resetForRetranslation(q, it.fix.ids);
         UI.toast(`${n} абзаца ще се преведат наново, когато натиснеш „Продължи превода“`, 6000);
       }
+      await Spell.load();
       Checker.run(q);
       await DB.putProject(q);
       renderProject(id);
@@ -281,15 +287,20 @@ const App = (() => {
       await Series.pull();
       if (q.analysis) { Series.applyTo(q); Series.collectFrom(q); }
       Series.addBook(q.series, q.meta.title);
+      // чакаше въпроса „от коя поредица е“ -> вече е отговорено, продължаваме
+      const resume = q.status === 'series';
+      if (resume) { q.seriesAsked = true; delete q.seriesCands; q.status = 'paused'; }
       await DB.putProject(q);
       UI.toast('Книгата е свързана с поредицата');
-      renderProject(id);
+      if (resume) Pipeline.run(id);
+      setTimeout(() => renderProject(id), 100);
     });
     bindNameReview(p, id);
+    bindSeriesAsk(p, id);
     bindDecide(p, id);
     const lt = $('#liveTimer', v); if (lt) lt.textContent = liveTimerText(p);
     const tb = $('#titleBg', v), ub = $('#useTitleBg', v);
-    if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value; await DB.putProject(q); });
+    if (tb) tb.addEventListener('change', async () => { const q = await Pipeline.load(id); q.analysis.title_bg = tb.value.trim(); q.analysis.titleUser = !!q.analysis.title_bg; await DB.putProject(q); if (q.series) Series.setTitle(q.series, q.meta.title, q.analysis.title_bg); });
     if (ub) ub.addEventListener('change', async () => { const q = await Pipeline.load(id); q.useTitleBg = ub.checked; await DB.putProject(q); });
   }
 
@@ -326,9 +337,9 @@ const App = (() => {
     const chunks = Math.max(1, Math.ceil(left / 5000));
     return `<div class="panel review" id="decide">
       <h3>✋ ${p.decideWhy === 'busy' ? 'Добрите модели са претоварени от много хора' : 'Добрите модели изчерпаха днешния си безплатен лимит'}</h3>
-      ${p.decideWhy === 'busy' ? '<p><b>Твоят лимит не е изчерпан.</b> Google отказва, защото моделите са претоварени в момента. Обикновено минава след 15–60 минути.</p>' : ''}
-      ${p.decideModels && Object.keys(p.decideModels).length ? `<ul class="small">${Object.entries(p.decideModels).map(([m, r]) => `<li><b>${esc(m)}</b>: ${r === 'quota' ? 'лимитът за днес свърши (подновява се в 10:00)' : 'претоварен — лимитът не е изчерпан'}</li>`).join('')}</ul>` : ''}
-      <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите 2 поколения, напр. 3.8, 3.7) — на тях сайтът минава сам, без да пита.</p>
+      ${p.decideWhy === 'busy' ? '<p>Google отказва, защото моделите са претоварени в момента. Виж лентата с лимита: всеки отказ също се брои, затова спирам, вместо да го изхабя.</p>' : ''}
+      ${p.decideModels && Object.keys(p.decideModels).length ? `<ul class="small">${Object.entries(p.decideModels).map(([m, r]) => `<li><b>${esc(m)}</b>: ${r === 'quota' ? 'лимитът за днес свърши (подновява се в 10:00)' : 'претоварен'}</li>`).join('')}</ul>` : ''}
+      <p class="small muted">Добри са най-новите Flash модели (${esc(p.decideBest || 'основният')} и следващите след него, напр. 3.8) — на тях сайтът минава сам, без да пита.</p>
       <p>Преведени са <b>${pr.pct}%</b>. Остават около ${chunks} ${chunks === 1 ? 'парче' : 'парчета'} (≈ ${left.toLocaleString('bg')} думи).</p>
       <p class="small">Спирам, за да не превеждам тайно с по-слаб модел — там преводът става по-машинен (буквален превод, грешен род, странни думи).</p>
       <div class="grid2">
@@ -367,6 +378,30 @@ const App = (() => {
     }));
   }
 
+  // ---------- От коя поредица е книгата (пита се преди анализа, ако авторът вече има поредица) ----------
+  function seriesAsk(p) {
+    const list = (p.seriesCands || []).map((k) => ({ k, s: Series.get(k) })).filter((x) => x.s);
+    const count = (s) => (s.entries || []).filter((e) => e.kind === 'c' && !e.del).length;
+    return `<div class="panel review" id="seriesAsk">
+      <h3>📚 От поредица ли е тази книга?</h3>
+      <p class="small">В речника вече има поредица от ${esc(p.meta.author || 'този автор')}. Ако книгата е от нея, анализът ще знае вече решените имена и ще пита само за новите герои.</p>
+      <div class="actions">${list.map((x) => `<button class="btn primary" data-ser="${esc(x.k)}">Да — ${esc(x.s.name)} (${count(x.s)} героя)</button>`).join('')}
+        <button class="btn" data-ser="">Не, друга или самостоятелна</button></div>
+    </div>`;
+  }
+  function bindSeriesAsk(p, id) {
+    const box = $('#seriesAsk');
+    if (!box) return;
+    box.querySelectorAll('[data-ser]').forEach((b) => b.addEventListener('click', async () => {
+      const q = await Pipeline.load(id);
+      q.seriesAsked = true; delete q.seriesCands; q.status = 'paused';
+      if (b.dataset.ser) { q.series = b.dataset.ser; Series.addBook(q.series, q.meta.title); }
+      await DB.putProject(q);
+      Pipeline.run(id);
+      setTimeout(() => renderProject(id), 100);
+    }));
+  }
+
   // ---------- Избор как да се пишат имената ----------
   const isNick = (c) => !!(c.nickname || c.meaning_bg);
   function nameReview(p) {
@@ -377,7 +412,7 @@ const App = (() => {
     const val = (c, f) => (f === 'lat' ? c.name : f === 'tr' ? c.meaning_bg : (c.bgCyr || c.bg || c.name));
     const radio = (i, f, c, label) => `<label class="opt"><input type="radio" name="nm-${i}" value="${f}" ${def(c) === f ? 'checked' : ''}> ${esc(label)}</label>`;
     const rows = ask.map(({ c, i }) => `<tr data-i="${i}" data-kind="${isNick(c) ? 'nick' : 'name'}">
-        <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.role, c.pron ? 'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
+        <td><b>${esc(c.name)}</b>${isNick(c) ? ' <span class="tag">прякор</span>' : ''}<div class="muted small">${esc([c.sameAs ? `същият герой като ${c.sameAs}${c.sameAsBg ? ' (' + c.sameAsBg + ')' : ''} от поредицата` : '', c.role, c.pron ?'произн. ' + c.pron + (c.pronFound ? ' ✓' : '') : ''].filter(Boolean).join(' · '))}</div></td>
         <td>${radio(i, 'cyr', c, c.bgCyr || c.bg || '?')}</td>
         <td>${c.meaning_bg ? radio(i, 'tr', c, c.meaning_bg) : '<span class="muted">—</span>'}</td>
         <td><input class="nm-out" value="${esc(val(c, def(c)))}"></td></tr>`).join('');
@@ -480,27 +515,28 @@ const App = (() => {
   // ---------- Дневен лимит: една обща лента на страницата на книгата ----------
   // Google не казва колко остава. Броим днешните заявки от дневника; когато лимитът на модел свърши,
   // запомняме колко заявки е позволил — това е точният лимит за следващите дни. Дотогава — приблизително.
-  const LIMKEY = 'btr_daylimits';
-  const DEFAULT_RPD = 250;
+  const LIMKEY = 'btr_daylimits2';
+  const DEFAULT_RPD = 20; // от дневника (13 и 15.12.2026): точно 20 на модел, броят се и отказаните, и пробите; 3.7 и 3.8 са общо 20
   function limitInfo() {
     let learned = {};
     try { learned = JSON.parse(localStorage.getItem(LIMKEY)) || {}; } catch {}
     const by = {};
     for (const e of Gemini.readLog()) {
       if (e.t < dayStart() || !e.m || /lite/.test(e.m)) continue;
-      const x = by[e.m] || (by[e.m] = { n: 0, out: false });
+      const m = Pipeline.sameAs(e.m);
+      const x = by[m] || (by[m] = { n: 0, out: false });
       if (x.out) continue;
-      if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[e.m]) { learned[e.m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
+      if (/лимит за деня/.test(e.why || '')) { x.out = true; if (x.n >= 20 && x.n !== learned[m]) { learned[m] = x.n; try { localStorage.setItem(LIMKEY, JSON.stringify(learned)); } catch {} } }
       else x.n++;
     }
     // само добрите модели (на които сайтът превежда сам); по-старите (3.6, 3.5) не се броят
-    let models = Pipeline.goodModels();
+    let models = [...new Set(Pipeline.goodModels().map(Pipeline.sameAs))];
     if (!models.length) {
       const s = Settings.get();
       const all = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
       const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
-      const top = [...new Set(all.map(ver))].sort((a, b) => b - a).slice(0, 3);
-      models = all.filter((m) => top.includes(ver(m)));
+      const top = [...new Set(all.map(ver))].filter((v) => v >= 3.7).sort((a, b) => b - a).slice(0, 3);
+      models = [...new Set(all.filter((m) => top.includes(ver(m))).map(Pipeline.sameAs))];
     }
     return models.map((m) => {
       const x = by[m] || { n: 0, out: Gemini.isExhausted(m) };

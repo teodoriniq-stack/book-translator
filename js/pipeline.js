@@ -12,16 +12,20 @@ const Pipeline = (() => {
   // Те превеждат добре и сайтът минава на тях сам, когато основният е претоварен или изчерпан.
   // По-старите Flash и всички Flash-Lite са „по-слаби“ (машинен превод) — за тях първо питаме.
   const GOOD_GENERATIONS = 3;
+  const MIN_GOOD = 3.7; // 3.6 и по-старите никога не са „добри“, дори Google да махне 3.7 от списъка
+  const verOf = (id) => { const m = (id || "").match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+  const tooOld = (id) => verOf(id) < MIN_GOOD;
   let good = new Set();
   function setGood(models) {
-    const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
-    const flash = Gemini.pickDefaults(models).ranked.filter((id) => !isLite(id));
-    const vers = [...new Set(flash.map(ver))].slice(0, GOOD_GENERATIONS);
-    good = new Set(flash.filter((id) => vers.includes(ver(id))));
+    const flash = Gemini.pickDefaults(models).ranked.filter((id, i, a) => !isLite(id) && !(SAME[id] && a.includes(SAME[id])));
+    const vers = [...new Set(flash.map(verOf))].filter((v) => v >= MIN_GOOD).slice(0, GOOD_GENERATIONS);
+    good = new Set(flash.filter((id) => vers.includes(verOf(id))));
     try { localStorage.setItem('bt-goodmodels', JSON.stringify([...good])); } catch {} // за лентата с лимита
   }
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
+  // 3.7 и 3.8 са един и същ модел с общ дневен лимит (15.12.2026: общо 20 заявки за двата) -> ползваме само 3.8
+  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash' };
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
   // Кога Google подновява безплатния дневен лимит (полунощ в Калифорния).
@@ -46,6 +50,7 @@ const Pipeline = (() => {
     while (queue.length) {
       let m = queue.shift();
       // наскоро претоварен модел -> първо другите, него накрая
+      if (SAME[m] && why[SAME[m]]) { why[m] = why[SAME[m]]; tried.push(m); continue; }
       if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (tried.includes(m) || Gemini.isGone(m)) break; // спрян от Google модел не е „свършен лимит“
@@ -61,7 +66,7 @@ const Pipeline = (() => {
           if (e instanceof Gemini.ModelGoneError) {
             tried.push(m);
             const n = await replaceModel(m, e.suggested);
-            if (n && !tried.includes(n)) { if (m === best) best = n; m = n; continue; }
+            if (n && !tried.includes(n) && (allowLite || forceModel || !tooOld(n))) { if (m === best) best = n; m = n; continue; }
             break;
           }
           if ((e instanceof Gemini.QuotaError && e.daily) || e instanceof Gemini.OverloadedError) { why[m] = e instanceof Gemini.QuotaError ? 'quota' : 'busy'; last = e; break; }
@@ -90,7 +95,7 @@ const Pipeline = (() => {
       // поне един е само претоварен -> лимитът не е изчерпан, ще се опита пак по-късно
       if (reasons.includes('busy') || (!last && best)) {
         const e = new Gemini.OverloadedError(`Добрите модели са претоварени в момента (${Object.keys(why).join(', ') || best}).`);
-        e.models = why; throw e;
+        e.models = why; e.slow = /не отговори навреме/.test((last || {}).message || ''); throw e;
       }
     }
     if (last) last.models = why;
@@ -129,8 +134,11 @@ const Pipeline = (() => {
     const MAX = 500000;
     const text = all.length <= MAX ? all : all.slice(0, MAX * 0.75) + '\n[…]\n' + all.slice(-MAX * 0.25);
     let a = {};
+    // книга от позната поредица: анализът получава вече решените имена и описва само новите герои
+    let known = null;
+    if (p.series) { emit(p, 'Зареждам речника на поредицата…'); await Series.pull(); known = Series.known(p.series); }
     try {
-      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text), json: true, temperature: 0.2, maxTokens: 32768, tag: 'анализ' });
+      const r = await call({ system: Prompts.analysisSystem, prompt: Prompts.buildAnalysis(p.meta, text, known), json: true, temperature: 0.2, maxTokens: 32768, tag: 'анализ' });
       if (!r.blocked) { a = Gemini.parseJSON(r.text); a.ok = true; }
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e; // връзка/лимит -> опитваме пак по-късно, не продължаваме без карта на героите
@@ -152,9 +160,12 @@ const Pipeline = (() => {
     // произношение на необичайни имена (търсене в интернет) — без вече потвърдените от поредицата
     const names = a.characters.filter((c) => c.unusual_name && !c.fromSeries).map((c) => c.name).slice(0, 40);
     if (names.length && Settings.get().searchNames !== false) {
-      emit(p, 'Търся в интернет как авторът произнася имената…');
+      // анализът праща цялата книга и веднага след него Google отказва с „лимит за минута“ (дневник 16–17.12.2026):
+      // чакаме минута и пробваме само веднъж — търсенето е по желание, без него имената пак се превеждат
+      emit(p, 'Изчаквам една минута, за да не хабя лимита, после търся в интернет как авторът произнася имената…');
+      await new Promise((r) => setTimeout(r, 65000));
       try {
-        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена' });
+        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена', minuteRetries: 0 });
         const arr = Gemini.parseJSON(r.text);
         for (const it of Array.isArray(arr) ? arr : []) {
           const c = a.characters.find((x) => x.name.toLowerCase() === String(it.source || '').toLowerCase());
@@ -195,7 +206,9 @@ const Pipeline = (() => {
     const cyr = (x) => x && /[а-яА-Я]/.test(x);
     const pairs = [];
     for (const c of a.characters || []) if (c.name && cyr(c.bg)) pairs.push([c.name, c.bg]);
-    for (const t of a.terms || []) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
+    for (const t of Glossary.over(a.terms)) if (t.en && cyr(t.bg)) pairs.push([t.en, t.bg]);
+    // имената, оставени нарочно на английски, не се пипат („Benson and Dean“ да не стане „Бенсън and Dean“)
+    for (const x of [...(a.characters || []).map((c) => c.bg), ...Glossary.over(a.terms).map((t) => t.bg)]) if (x && /[A-Za-z]/.test(x) && !cyr(x)) pairs.push([x, x]);
     if (!pairs.length) return 0;
     pairs.sort((x, y) => y[0].length - x[0].length);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -204,7 +217,7 @@ const Pipeline = (() => {
     let n = 0;
     for (const b of blocks) {
       if (b.st !== 'done' || !b.tr) continue;
-      const t = b.tr.replace(re, (m) => { n++; return map.get(m) || m; });
+      const t = b.tr.replace(re, (m) => { const r = map.get(m) || m; if (r !== m) n++; return r; });
       b.tr = t;
     }
     return n;
@@ -316,7 +329,7 @@ const Pipeline = (() => {
       if (b.st === 'done' || b.st === 'flag' || b.st === 'edited') continue;
       const w = b.plain.split(/\s+/).length;
       const newDoc = curDoc !== null && b.d !== curDoc;
-      if (cur.length && (wc + w > words || cur.length >= 150 || (newDoc && wc > words * 0.4))) { chunks.push(cur); cur = []; wc = 0; }
+      if (cur.length && (wc + w > words || cur.length >= 150 || (newDoc && wc > words * 0.7))) { chunks.push(cur); cur = []; wc = 0; }
       cur.push(b); wc += w; curDoc = b.d;
     }
     if (cur.length) chunks.push(cur);
@@ -347,7 +360,7 @@ const Pipeline = (() => {
     const r = await call({
       system: Prompts.translateSystem,
       prompt: Prompts.buildTranslate(p, blocks, contextFor(p, blocks[0]), chapter, extra),
-      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(8192, words * 6)), tag: `превод, ${words} думи`,
+      json: true, schema: Prompts.schema, temperature: 0.5, maxTokens: Math.min(65536, Math.max(16384, words * 10)), tag: `превод, ${words} думи`,
     }, forceModel);
     if (r.blocked) throw new Gemini.BlockedError('blocked');
     if (r.finish === 'MAX_TOKENS') throw new Gemini.TooLongError('too long');
@@ -400,6 +413,7 @@ const Pipeline = (() => {
     return bad >= 3 && bad >= n * 0.1;
   }
 
+  const isSlow = (e) => e instanceof Gemini.OverloadedError && (e.slow || /не отговори навреме/.test(e.message || ''));
   async function translateList(p, blocks) {
     let res;
     try { res = await attempt(p, blocks); }
@@ -424,6 +438,8 @@ const Pipeline = (() => {
     for (const b of blocks) {
       if (res.has(b.id)) { b.tr = Punct.fix(res.get(b.id)); b.st = 'done'; if (lastUsed) b.mdl = lastUsed; delete b.note; } else missing.push(b);
     }
+    // записваме веднага, за да се вижда напредъкът и да не се губи при спиране
+    if (missing.length < blocks.length) { await DB.putProject(p); emit(p, `Превеждам: ${(p.docs[blocks[0].d] || {}).title || ''}`); }
     if (!missing.length) return;
     if (missing.length === blocks.length) {
       if (blocks.length === 1) return single(p, blocks[0]);
@@ -450,40 +466,30 @@ const Pipeline = (() => {
     let list;
     try { list = await Gemini.listModels(s.key); setGood(list); } catch { return; }
     const d = Gemini.pickDefaults(list);
-    const ranked = d.ranked.filter((id) => !/lite/.test(id)).slice(0, 5);
-    const cands = [...new Set([s.model, ...ranked])].filter((m) => m && list.some((x) => x.id === m));
     const has = (m) => m && list.some((x) => x.id === m);
     // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Hydrogen).
     // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
     const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
     best = has(want) ? want : (s.model || '');
-    emit(p, 'Избирам свободен модел на Gemini…');
-    if (has(want) && want !== s.model && !Gemini.isExhausted(want) && await Gemini.ping(s.key, want)) {
-      probedAt = Date.now();
-      const fb = s.model && !/lite/.test(s.model) ? s.model : s.fallbackModel; // досегашният става резервен
-      Settings.set({ model: want, fallbackModel: fb !== want ? fb : '' });
-      console.info('Връщам се на модел', want);
-      return;
-    }
-    // първо само текущия (всяка проба харчи 1 от дневните заявки); другите — само ако той не отговаря
-    if (has(s.model) && !Gemini.isExhausted(s.model) && await Gemini.ping(s.key, s.model)) { probedAt = Date.now(); return; }
-    const order = [];
-    await Promise.all(cands.filter((m) => m !== s.model && m !== want && !Gemini.isExhausted(m)).map((m) => Gemini.ping(s.key, m).then((ok) => { if (ok) order.push(m); })));
     probedAt = Date.now();
-    if (!order.length) return;
-    const main = order.includes(want) ? want : (s.modelManual && order.includes(s.model) ? s.model : order[0]);
-    Settings.set({ model: main, fallbackModel: order.find((m) => m !== main) || s.fallbackModel });
-    console.info('Избран модел:', main, '— отговорили:', order);
+    // Без проби: Google брои и тях в ~20-те заявки на ден. Ако моделът е зает, call() сам минава на следващия добър.
+    const main = [best, ...good].find((m) => m && !Gemini.isExhausted(m)) || best;
+    if (main && main !== s.model) Settings.set({ model: main, fallbackModel: [...good].find((m) => m !== main) || s.fallbackModel });
   }
 
   // Gemini понякога е претоварен за минути -> чакаме и опитваме пак, вместо да спираме.
+  // Всеки отказ се брои в дневния лимит (~20 на модел), затова опитите са малко, а изчакването — дълго:
+  // 5 опита за около час, по 1 заявка на модел (преди: до 9 заявки на минута и лимитът свърши за 30 мин — 15.12.2026).
+  const WAITS = [3, 10, 20, 30];
   async function patient(p, ctl, fn) {
     for (let i = 0; ; i++) {
       try { return await fn(); }
       catch (e) {
-        if (!(e instanceof Gemini.OverloadedError) || i >= 20 || ctl.stop) throw e;
-        emit(p, 'Gemini е претоварен в момента — изчаквам минута и опитвам пак…');
-        for (let t = 0; t < 60 && !ctl.stop; t++) await new Promise((r) => setTimeout(r, 1000));
+        if (!(e instanceof Gemini.OverloadedError) || i >= WAITS.length || ctl.stop) throw e;
+        const at = new Date(Date.now() + WAITS[i] * 60000).toLocaleTimeString('bg', { hour: '2-digit', minute: '2-digit' });
+        emit(p, `${isSlow(e) ? 'Google не отговори навреме' : 'Google е претоварен в момента'} — опитвам пак сам в ${at} (опит ${i + 2} от ${WAITS.length + 1}). Преведеното е запазено.`);
+        const until = Date.now() + WAITS[i] * 60000;
+        while (Date.now() < until && !ctl.stop) await new Promise((r) => setTimeout(r, 1000));
       }
     }
   }
@@ -512,6 +518,17 @@ const Pipeline = (() => {
       p._run = { phase: 'start', t0: Date.now() };
       await DB.putProject(p); emit(p);
       Gemini.note(`пускам „${(p.meta && p.meta.title) || ''}“ (${progress(p).pct}%)${allowLite ? ', разрешен по-слаб модел' : ''}`);
+      // нова книга от автор, който вече има поредица в речника -> питаме преди анализа (иначе моделът можеше
+      // да кръсти поредицата другояче и сайтът тихо правеше нова празна поредица)
+      if (!p.analysis && !p.series && !p.seriesAsked) {
+        await Series.pull();
+        const cands = Series.byAuthor(p.meta && p.meta.author);
+        if (cands.length) {
+          p.status = 'series'; p.seriesCands = cands.map((s) => s.key);
+          Gemini.note(`„${(p.meta && p.meta.title) || ''}“: питам от коя поредица е`);
+          return;
+        }
+      }
       await chooseModel(p);
       if (!p.analysis || (!p.analysis.ok && !(p.analysis.characters || []).length)) {
         p._run = { phase: 'analysis', t0: Date.now() };
@@ -560,7 +577,7 @@ const Pipeline = (() => {
       allowLite = true;
       delete p._run;
       // автоматична проверка на преведеното (без заявки към Gemini)
-      try { if (typeof Checker !== 'undefined' && p.blocks.some((b) => b.tr)) Checker.run(p); } catch (e) { console.warn('Проверка:', e); }
+      try { if (typeof Checker !== 'undefined' && p.blocks.some((b) => b.tr)) { await Spell.load(); Checker.run(p); } } catch (e) { console.warn('Проверка:', e); }
       running.delete(id);
       document.removeEventListener('visibilitychange', relock);
       if (lock) lock.release().catch(() => {});
@@ -585,9 +602,9 @@ const Pipeline = (() => {
   }
 
   return {
-    run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
+    sameAs: (m) => SAME[m] || m, run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
     // добрите модели (запомнени от последното пускане), за лентата с лимита
-    goodModels: () => { if (good.size) return [...good]; try { return JSON.parse(localStorage.getItem('bt-goodmodels')) || []; } catch { return []; } },
+    goodModels: () => { if (good.size) return [...good]; try { return (JSON.parse(localStorage.getItem("bt-goodmodels")) || []).filter((m) => !tooOld(m)); } catch { return []; } },
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
     load: async (id) => (running.get(id) && running.get(id).p) || DB.getProject(id),
     stop: (id) => { const c = running.get(id); if (c) c.stop = true; },
