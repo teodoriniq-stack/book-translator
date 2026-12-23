@@ -62,6 +62,7 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
   function bookInfo(p) {
     const a = p.analysis || {};
     const lines = [`Title: ${p.meta.title || ''}${p.meta.author ? ' by ' + p.meta.author : ''}`];
+    if (a.title_bg) lines.push(`Bulgarian title of this book (chosen by the editor): "${a.title_bg}". Wherever the book's title appears in the text (title page, copyright page, headers, "thank you for reading …", a character quoting it), write exactly "${a.title_bg}" — never a different translation of the title. Only when the same English words are used in a plain literal meaning inside a sentence, translate them by meaning.`);
     if (a.genre) lines.push(`Genre: ${a.genre}`);
     if (a.tone) lines.push(`Tone/style: ${a.tone}`);
     if (a.style_notes) lines.push(`Style notes: ${a.style_notes}`);
