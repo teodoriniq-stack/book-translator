@@ -124,7 +124,15 @@ const Series = (() => {
     update(key, (s) => { const e = s.entries.find((y) => eKey(y) === kind + ':' + norm(name)); if (e) { e.del = true; e.u = Date.now(); } });
   }
   function addBook(key, title, n) {
-    update(key, (s) => { if (!s.books.some((b) => norm(b.title) === norm(title))) s.books.push({ title, n: n || null, u: Date.now() }); });
+    update(key, (s) => {
+      const b = s.books.find((x) => norm(x.title) === norm(title));
+      if (!b) s.books.push({ title, n: n || null, u: Date.now() });
+      else if (b.del) { delete b.del; b.u = Date.now(); }
+    });
+  }
+  // маха книга от списъка на поредицата (del + ново време, за да не я върне синхронизирането от друго устройство)
+  function removeBook(key, title) {
+    update(key, (s) => { const b = s.books.find((x) => norm(x.title) === norm(title)); if (b) { b.del = true; b.u = Date.now(); } });
   }
   function addPref(key, avoid, prefer) {
     update(key, (s) => { s.prefs = s.prefs.filter((p) => p.avoid !== avoid); s.prefs.push({ avoid, prefer, u: Date.now() }); });
@@ -290,8 +298,8 @@ const Series = (() => {
   }
 
   return {
-    norm, load, list: () => Object.entries(load()).map(([key, s]) => ({ key, ...s })), get: (k) => load()[k],
-    ensure, update, upsert, remove, addBook, addPref, removePref, setStyle, removeSeries, titleOf, setTitle, applyTo, collectFrom, byAuthor, known,
+    norm, load, list: () => Object.entries(load()).map(([key, s]) => ({ key, ...s })), books: (k) => (((load()[k] || {}).books) || []).filter((b) => !b.del), get: (k) => load()[k],
+    ensure, update, upsert, remove, addBook, removeBook, addPref, removePref, setStyle, removeSeries, titleOf, setTitle, applyTo, collectFrom, byAuthor, known,
     prefs: (k) => ((load()[k] || {}).prefs || []).filter((x) => !x.del),
     pull, push, cloudOn: () => !!cloudCfg(), syncState: () => syncState, on: (f) => listeners.add(f), rpc,
   };

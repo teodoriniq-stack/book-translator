@@ -281,7 +281,7 @@ const App = (() => {
     on('#btnSeries', async () => {
       const name = $('#seriesName', v).value.trim();
       const q = await Pipeline.load(id);
-      if (!name) { delete q.series; await DB.putProject(q); return renderProject(id); }
+      if (!name) { if (q.series) Series.removeBook(q.series, q.meta.title); delete q.series; await DB.putProject(q); return renderProject(id); }
       const existing = Series.list().find((s) => Series.norm(s.name) === Series.norm(name));
       q.series = existing ? existing.key : Series.ensure(name, q.meta.author);
       await Series.pull();

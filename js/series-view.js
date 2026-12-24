@@ -23,7 +23,7 @@ const SeriesView = (() => {
           const live = s.entries.filter((e) => !e.del);
           return `<a class="card" href="#series/${encodeURIComponent(s.key)}"><div class="card-title">${esc(s.name)}</div>
             <div class="card-sub">${esc(s.author || '')}</div>
-            <div class="card-sub">${s.books.length} ${s.books.length === 1 ? 'книга' : 'книги'} · ${live.filter((e) => e.kind === 'c').length} героя · ${live.filter((e) => e.kind === 't').length} термина${live.some((e) => e.src === 'official') ? ' · 📘' : ''}</div></a>`;
+            <div class="card-sub">${s.books.filter((b) => !b.del).length} ${s.books.filter((b) => !b.del).length === 1 ? 'книга' : 'книги'} · ${live.filter((e) => e.kind === 'c').length} героя · ${live.filter((e) => e.kind === 't').length} термина${live.some((e) => e.src === 'official') ? ' · 📘' : ''}</div></a>`;
         }).join('') || '<p class="muted">Все още няма поредици.</p>'}</div>`;
       $('#srNew', v).addEventListener('submit', (e) => { e.preventDefault(); const f = new FormData(e.target); const k = Series.ensure(f.get('name'), f.get('author')); location.hash = 'series/' + encodeURIComponent(k); });
       $('#srSync', v).addEventListener('click', async () => { await Series.pull(); render(null); });
@@ -60,7 +60,7 @@ const SeriesView = (() => {
       <div class="grid2">
         <div class="panel">
           <h3>Книги</h3>
-          <ul class="books">${s.books.slice().sort((a, b) => (a.n || 99) - (b.n || 99)).map((b) => `<li>${b.n ? b.n + '. ' : ''}${esc(b.title)}</li>`).join('') || '<li class="muted">още няма</li>'}</ul>
+          <ul class="books">${s.books.filter((b) => !b.del).sort((a, b) => (a.n || 99) - (b.n || 99)).map((b) => `<li>${b.n ? b.n + '. ' : ''}${esc(b.title)} <button class="btn small" data-dbook="${esc(b.title)}" title="Махни книгата от поредицата">✕</button></li>`).join('') || '<li class="muted">още няма</li>'}</ul>
         </div>
         <div class="panel">
           <h3>📘 Добави официален български превод</h3>
@@ -105,6 +105,11 @@ const SeriesView = (() => {
       UI.toast('Запазено');
     }));
     v.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => { const tr = b.closest('tr'); Series.remove(key, tr.dataset.k, tr.dataset.n); render(key); }));
+    v.querySelectorAll('[data-dbook]').forEach((b) => b.addEventListener('click', async () => {
+      const t = b.dataset.dbook;
+      const r = await UI.modal(`<h3>Да махна ли „${esc(t)}“ от поредицата?</h3><p>Маха се само заглавието от списъка. Имената в речника остават; ако книгата е добавила грешни имена, изтрий ги отделно с ✕ в таблицата. Ако книгата е свързана с поредицата, откачи я и в самата книга (полето „📚 Поредица“ — празно → „Свържи“).</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Махни</button></div>`);
+      if (r.v === 'yes') { Series.removeBook(key, t); render(key); }
+    }));
     v.querySelectorAll('[data-dpref]').forEach((b) => b.addEventListener('click', () => { Series.removePref(key, b.dataset.dpref); render(key); }));
     v.querySelectorAll('.add-row').forEach((f) => f.addEventListener('submit', (e) => {
       e.preventDefault();
