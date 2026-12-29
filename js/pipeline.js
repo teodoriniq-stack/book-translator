@@ -252,13 +252,21 @@ const Pipeline = (() => {
   // Връща колко абзаца е променил. Абзац, който тя е поправила на ръка (b.edited), не се пипа.
   // Проверката (checker.js) не гледа абзаците с b.mdl === 'оригинал' — иначе всяка песен излиза с ⚠ „латиница“.
   function keepPlaylist(p) {
+    // „Playlist“ като ред в съдържанието („Contents“, „Playlist“, „Prologue“, „Chapter 1“…) не е плейлист:
+    // познава се по поне два реда „Prologue/Chapter 1/Epilogue…“ сред следващите 6 в същия раздел
+    const TOC_RE = /^\s*(?:(?:chapter|part)\s+(?:\d+|[ivxlc]+|[a-z]+(?:[\s-][a-z]+)?)|prologue|epilogue|acknowledge?ments?|about the author)\s*$/i;
+    const inToc = (i) => {
+      let k = 0;
+      for (let j = i + 1; j <= i + 6 && j < p.blocks.length && p.blocks[j].d === p.blocks[i].d; j++) if (TOC_RE.test(p.blocks[j].plain || '') && ++k >= 2) return true;
+      return false;
+    };
     let inPl = false, d = -1, n = 0, changed = 0, whole = false, pos = 0, prevD = -1;
-    for (const b of p.blocks) {
+    for (const [i, b] of p.blocks.entries()) {
       pos = b.d === prevD ? pos + 1 : 0; prevD = b.d; // поредност в раздела
       const plain = (b.plain || '').trim();
       // „Playlist“ в началото на раздела -> целият раздел е плейлист (песните понякога са оформени като заглавия)
       // само заглавие или начало на раздел: ред „Playlist“ в съдържанието не е плейлист (иначе „Chapter 1…“ оставаше на английски)
-      if (PLAYLIST_RE.test(plain) && (b.h || pos <= 1)) { inPl = true; d = b.d; n = 0; whole = pos <= 1; }
+      if (PLAYLIST_RE.test(plain) && (b.h || pos <= 1) && !inToc(i)) { inPl = true; d = b.d; n = 0; whole = pos <= 1; }
       else if (inPl && (b.d !== d || (b.h && !whole) || ++n > 300)) inPl = false;
       if (!inPl || b.edited) continue;
       if (b.tr !== b.src || b.st !== 'done' || b.mdl !== 'оригинал' || b.note) changed++;
