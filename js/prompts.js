@@ -58,6 +58,24 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
 
   const apo = (s) => s.toLowerCase().replace(/’/g, "'"); // Barney’s = Barney's
   const mentions = (lower, words) => { const l = apo(lower); return words.some((w) => w && w.length > 1 && l.includes(apo(w))); };
+  // Термин, записан в мн.ч. („Silverwings“), важи и когато в текста е само в ед.ч. („Silverwing“). Иначе не се пращаше на
+  // модела и той си измисляше друг превод. Търси се като цяла дума; име с главна буква се търси само с главна
+  // („Thorns“ = стражите, но не и „a thorn“).
+  const singulars = (term) => {
+    const w = String(term || '').replace(/’/g, "'").trim();
+    const one = (x) => {
+      if (!/[a-z]{3}s$/i.test(x) || /(?:ss|us|is|'s)$/i.test(x)) return '';
+      if (/[a-z]{2}ies$/i.test(x)) return x.replace(/ies$/i, 'y');
+      if (/(?:ch|sh|x|ss|zz)es$/i.test(x)) return x.slice(0, -2);
+      return x.slice(0, -1);
+    };
+    const out = [one(w)];
+    const of = w.match(/^(.+?)( of .+)$/i); // „Kings of X“ -> „King of X“
+    if (of && one(of[1])) out.push(one(of[1]) + of[2]);
+    return out.filter(Boolean);
+  };
+  const mentionsTerm = (raw, lower, term) => mentions(lower, [term]) || singulars(term).some((s) =>
+    new RegExp('(?<![\\p{L}])' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}])', /^\p{Lu}/u.test(s) ? 'u' : 'iu').test(raw.replace(/’/g, "'")));
 
   function bookInfo(p) {
     const a = p.analysis || {};
@@ -76,9 +94,10 @@ OUTPUT: JSON {"translations":[{"id":"…","t":"…"}],"new_names":[{"source":"�
 
   function buildTranslate(p, blocks, ctx, chapterTitle, extra) {
     const a = p.analysis || {};
-    const lower = blocks.map((b) => b.plain).join(' ').toLowerCase();
+    const raw = blocks.map((b) => b.plain).join(' ');
+    const lower = raw.toLowerCase();
     const chars = (a.characters || []).filter((c) => (a.characters.length <= 30) || mentions(lower, [c.name, ...(c.aliases || []), (c.name || '').split(' ')[0]]));
-    const terms = Glossary.over(a.terms).filter((t) => mentions(lower, [t.en]));
+    const terms = Glossary.over(a.terms).filter((t) => mentionsTerm(raw, lower, t.en));
     // „Тръгваше на лов“ -> цял абзац не е предпочитание, а следа от ръчно размяна: не се праща на модела
     const prefs = [...(p.prefs || []), ...(p.series ? Series.prefs(p.series) : []), ...Glossary.prefs()].filter((x) => Glossary.sanePref(x.avoid, x.prefer));
     let s = `BOOK\n${bookInfo(p)}\n`;
