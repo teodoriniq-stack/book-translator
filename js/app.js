@@ -253,8 +253,14 @@ const App = (() => {
     on('#btnDown', () => download(id));
     on('#btnExport', () => exportBook(id));
     on('#btnDel', async () => {
-      const r = await UI.modal(`<h3>Да изтрия ли „${esc(title)}“?</h3><p>Преводът и редакциите ще се загубят безвъзвратно.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn danger" data-v="yes">Изтрий</button></div>`);
-      if (r.v === 'yes') { Pipeline.stop(id); await DB.deleteProject(id); location.hash = 'library'; }
+      // Двойна защита (нейна молба 31.12.2026: щеше да натисне „Изтрий“ вместо „Изтегли“):
+      // „Изтрий“ се отключва само след отметка, а първият бутон е безопасният.
+      const pm = UI.modal(`<h3>⚠ Сигурни ли сте, че искате да изтриете книгата?</h3><p><b>„${esc(title)}“</b> ще се изтрие от този браузър заедно с превода и всички редакции. Това <b>не може да се върне</b>.</p><p class="small">Ако искахте да свалите книгата, натиснете „Откажи“ и после „⬇ Изтегли“. За резервно копие: „📤 Пренеси на друго устройство“.</p><label class="small"><input type="checkbox" id="delSure" name="sure"> Да, искам да изтрия тази книга</label><div class="modal-actions"><button class="btn primary" data-v="no">Откажи</button><button class="btn" data-v="export">📤 Първо запази файл</button><button class="btn danger" data-v="yes" id="delYes" disabled>🗑 Изтрий завинаги</button></div>`);
+      const sure = $('#delSure'), yes = $('#delYes');
+      if (sure && yes) sure.addEventListener('change', () => { yes.disabled = !sure.checked; });
+      const r = await pm;
+      if (r.v === 'export') return exportBook(id);
+      if (r.v === 'yes' && r.inputs && r.inputs.sure === true) { Pipeline.stop(id); await DB.deleteProject(id); location.hash = 'library'; }
     });
     on('#btnRedo', async () => {
       const r = await UI.modal(`<h3>Нов превод на цялата книга?</h3><p>Картата на героите и термините се запазват, но всички преведени абзаци и твоите редакции ще се заменят.</p><div class="modal-actions"><button class="btn" data-v="no">Откажи</button><button class="btn primary" data-v="yes">Преведи наново</button></div>`);
