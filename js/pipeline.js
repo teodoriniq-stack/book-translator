@@ -5,6 +5,7 @@ const Pipeline = (() => {
   const emit = (p, msg) => listeners.forEach((f) => f(p, msg));
 
   class NeedLiteError extends Error {}
+  const SEARCH_MODEL = 'gemini-2.5-flash-lite'; // само за търсене на произношението на имената
   const isLite = (m) => /lite/.test(m || '');
   // най-добрият модел за това пускане
   let best = '';
@@ -160,19 +161,20 @@ const Pipeline = (() => {
     // произношение на необичайни имена (търсене в интернет) — без вече потвърдените от поредицата
     const names = a.characters.filter((c) => c.unusual_name && !c.fromSeries).map((c) => c.name).slice(0, 40);
     if (names.length && Settings.get().searchNames !== false) {
-      // анализът праща цялата книга и веднага след него Google отказва с „лимит за минута“ (дневник 16–17.12.2026):
-      // чакаме минута и пробваме само веднъж — търсенето е по желание, без него имената пак се превеждат
-      emit(p, 'Изчаквам една минута, за да не хабя лимита, после търся в интернет как авторът произнася имената…');
-      await new Promise((r) => setTimeout(r, 65000));
+      // Търсенето в Google е безплатно само за 2.5 Flash-Lite (до 500 на ден, отделен лимит); за Gemini 3 и по-новите не е.
+      // Викаме го направо, а не през call(): при отказ пропускаме търсенето и никога не хабим заявки на добрите модели.
+      emit(p, 'Търся в интернет как авторът произнася имената…');
       try {
-        const r = await call({ prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, tag: 'имена', minuteRetries: 0 });
+        const r = await Gemini.generate({ key: Settings.get().key, model: SEARCH_MODEL, delay: Settings.get().delay, prompt: Prompts.buildPronunciation(p.meta, names), search: true, temperature: 0.2, maxTokens: 8192, timeoutSec: 120, tag: 'имена', minuteRetries: 0 });
         const arr = Gemini.parseJSON(r.text);
         for (const it of Array.isArray(arr) ? arr : []) {
           const c = a.characters.find((x) => x.name.toLowerCase() === String(it.source || '').toLowerCase());
-          if (c && it.bg) { if (it.found) c.bg = it.bg; c.pron = it.pronunciation; c.pronFound = !!it.found; }
+          // „намерено“ важи само ако моделът наистина е търсил в интернет, иначе остава името от анализа
+          const found = !!it.found && r.grounded;
+          if (c && it.bg) { if (found && /^[а-яА-Я][а-яА-Я '’-]*$/.test(it.bg)) c.bg = it.bg; c.pron = it.pronunciation; c.pronFound = found; }
         }
         await DB.putProject(p);
-      } catch (e) { if (e instanceof Gemini.QuotaError && e.daily) throw e; console.warn('Търсенето на произношение не успя', e); }
+      } catch (e) { console.warn('Търсенето на произношение не успя', e); }
     }
     Series.collectFrom(p);
   }

@@ -146,7 +146,8 @@ const Gemini = (() => {
         const text = c && c.content && c.content.parts ? c.content.parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('') : '';
         const u = j.usageMetadata || {};
         logReq({ m: model, k: tag, ok: true, why: finish && finish !== 'STOP' ? 'край: ' + finish : 'успех', in: u.promptTokenCount, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
-        return { text, finish, blocked: !!pf || BLOCK_REASONS.has(finish) || (!c && !text) };
+        const grounded = !!(c && c.groundingMetadata && (c.groundingMetadata.groundingChunks || []).length);
+        return { text, finish, grounded, blocked: !!pf || BLOCK_REASONS.has(finish) || (!c && !text) };
       }
       const msg = (j.error && j.error.message) || `HTTP ${r.status}`;
       logReq({ m: model, k: tag, ok: false, code: r.status, ...whyOf(r.status, msg, j), msg: msg.slice(0, 300) });
