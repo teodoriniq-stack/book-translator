@@ -8,12 +8,12 @@ const Pipeline = (() => {
   const isLite = (m) => /lite/.test(m || '');
   // най-добрият модел за това пускане
   let best = '';
-  // Добрите модели: най-новите 3 поколения Flash без lite (12.2026: Hydrogen, 3.8, 3.7). 3.6 прави много грешки — за него питаме.
+  // Добрите модели: най-новите 3 поколения Flash без lite (01.2027: Helium, Hydrogen, 3.8). 3.6 прави много грешки — за него питаме.
   // Те превеждат добре и сайтът минава на тях сам, когато основният е претоварен или изчерпан.
   // По-старите Flash и всички Flash-Lite са „по-слаби“ (машинен превод) — за тях първо питаме.
   const GOOD_GENERATIONS = 3;
   const MIN_GOOD = 3.7; // 3.6 и по-старите никога не са „добри“, дори Google да махне 3.7 от списъка
-  const verOf = (id) => { const m = (id || "").match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+  const verOf = Gemini.verOf;
   const tooOld = (id) => verOf(id) < MIN_GOOD;
   let good = new Set();
   function setGood(models) {
@@ -475,7 +475,7 @@ const Pipeline = (() => {
     try { list = await Gemini.listModels(s.key); setGood(list); } catch { return; }
     const d = Gemini.pickDefaults(list);
     const has = (m) => m && list.some((x) => x.id === m);
-    // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Hydrogen).
+    // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Helium).
     // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
     const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
     best = has(want) ? want : (s.model || '');

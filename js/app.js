@@ -540,7 +540,7 @@ const App = (() => {
     if (!models.length) {
       const s = Settings.get();
       const all = [...new Set([s.model, s.fallbackModel, ...Object.keys(by)])].filter((m) => m && !/lite/.test(m));
-      const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+      const ver = Gemini.verOf;
       const top = [...new Set(all.map(ver))].filter((v) => v >= 3.7).sort((a, b) => b - a).slice(0, 3);
       models = [...new Set(all.filter((m) => top.includes(ver(m))).map(Pipeline.sameAs))];
     }

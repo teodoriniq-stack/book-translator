@@ -78,11 +78,17 @@ const Gemini = (() => {
   // най-новият "flash" модел (добро качество + щедър безплатен лимит).
   // От Gemini 4 Google кръщава моделите на химични елементи; „hydrogen“ е наследникът на Flash
   // и (към 12.2026) единственият Gemini 4 с безплатен лимит. Argon/Carbon/Neon са платени.
-  const FLASH = /flash|hydrogen/;
+  // От 18.12.2026 наследникът на Hydrogen е „gemini-helium“ — също безплатен, но БЕЗ номер в името, затова поколението му е тук.
+  const FLASH = /flash|hydrogen|helium/;
+  const NAMED = { hydrogen: 4, helium: 4.1 };
+  function verOf(id) {
+    const m = (id || '').match(/gemini-(\d+(?:\.\d+)?)/);
+    const el = (id || '').match(/hydrogen|helium/);
+    return Math.max(m ? parseFloat(m[1]) : 0, el ? NAMED[el[0]] : 0);
+  }
   function pickDefaults(models) {
-    const ver = (id) => { const m = id.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
     const stable = (id) => !/exp|preview|latest|\d{3,}/.test(id);
-    const sort = (arr) => arr.sort((a, b) => ver(b.id) - ver(a.id) || stable(b.id) - stable(a.id));
+    const sort = (arr) => arr.sort((a, b) => verOf(b.id) - verOf(a.id) || stable(b.id) - stable(a.id));
     const flash = sort(models.filter((m) => FLASH.test(m.id) && !/lite/.test(m.id)));
     const lite = sort(models.filter((m) => /flash-lite/.test(m.id)));
     return { model: flash[0] && flash[0].id, fallback: (flash[1] || lite[0] || {}).id, ranked: [...flash, ...lite].map((m) => m.id) };
@@ -90,7 +96,7 @@ const Gemini = (() => {
 
   function thinkingFor(model) {
     if (/2\.5-flash/.test(model)) return { thinkingBudget: 0 };
-    if (/gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
+    if (verOf(model) >= 3) return { thinkingLevel: 'low' };
     return null;
   }
 
@@ -218,5 +224,5 @@ const Gemini = (() => {
   }
 
   const note = (text) => logReq({ k: 'сайт', ok: null, why: text });
-  return { listModels, pickDefaults, generate, ping, parseJSON, isExhausted, isGone, isSick, readLog, clearLog, note, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
+  return { listModels, pickDefaults, verOf, generate, ping, parseJSON, isExhausted, isGone, isSick, readLog, clearLog, note, QuotaError, BlockedError, TooLongError, ModelGoneError, OverloadedError };
 })();
