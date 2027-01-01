@@ -26,7 +26,9 @@ const Pipeline = (() => {
   const isWeak = (m) => isLite(m) || (!!best && m !== best && !good.has(m));
   let allowLite = true;
   // 3.7 и 3.8 са един и същ модел с общ дневен лимит (15.12.2026: общо 20 заявки за двата) -> ползваме само 3.8
-  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash' };
+  // Helium се води под две имена с общ дневен лимит (дневник 01.01.2027: 20 успешни общо, после и двете „лимит за деня“)
+  const SAME = { 'gemini-3.7-flash': 'gemini-3.8-flash', 'gemini-4-helium': 'gemini-helium' };
+  const sameAs = (m) => SAME[m] || m;
   let lastUsed = ''; // по време на превод на книга: само ако ти си разрешила
 
   // Кога Google подновява безплатния дневен лимит (полунощ в Калифорния).
@@ -51,7 +53,8 @@ const Pipeline = (() => {
     while (queue.length) {
       let m = queue.shift();
       // наскоро претоварен модел -> първо другите, него накрая
-      if (SAME[m] && why[SAME[m]]) { why[m] = why[SAME[m]]; tried.push(m); continue; }
+      const twin = Object.keys(why).find((x) => x !== m && sameAs(x) === sameAs(m)); // другото име на същия модел вече отказа
+      if (twin) { why[m] = why[twin]; tried.push(m); continue; }
       if (Gemini.isSick(m) && queue.some((x) => !Gemini.isSick(x) && !tried.includes(x))) { queue.push(m); continue; }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (tried.includes(m) || Gemini.isGone(m)) break; // спрян от Google модел не е „свършен лимит“
@@ -480,7 +483,7 @@ const Pipeline = (() => {
     // желаният модел: ръчно избраният в Настройки или най-добрият безплатен (сега Helium).
     // Ако миналия път сайтът е минал на резервен (напр. 3.6 Flash), тук пробваме първо желания отново.
     const want = s.modelManual && has(s.preferredModel) ? s.preferredModel : d.model;
-    best = has(want) ? want : (s.model || '');
+    best = has(sameAs(want)) ? sameAs(want) : has(want) ? want : (s.model || '');
     probedAt = Date.now();
     // Без проби: Google брои и тях в ~20-те заявки на ден. Ако моделът е зает, call() сам минава на следващия добър.
     const main = [best, ...good].find((m) => m && !Gemini.isExhausted(m)) || best;
@@ -612,7 +615,7 @@ const Pipeline = (() => {
   }
 
   return {
-    sameAs: (m) => SAME[m] || m, run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
+    sameAs, run, retranslateOne, lookup, progress, importOfficial, nextReset, keepPlaylist,
     // добрите модели (запомнени от последното пускане), за лентата с лимита
     goodModels: () => { if (good.size) return [...good]; try { return (JSON.parse(localStorage.getItem("bt-goodmodels")) || []).filter((m) => !tooOld(m)); } catch { return []; } },
     // докато книгата се превежда, всички части на приложението работят с един и същ обект
